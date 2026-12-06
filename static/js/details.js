@@ -76,6 +76,7 @@ function renderFicheSubs() {
   if (!ficheSubTracks.length) {
     el.style.display = 'none';
     el.innerHTML = '';
+    renderFicheSubsDownload();
     return;
   }
   el.style.display = '';
@@ -95,19 +96,53 @@ function renderFicheSubsDownload() {
   var el = document.getElementById('ficheSubsDl');
   if (!el) return;
   var tracks = ficheSubTracks.filter(function (s) { return s.url; });
-  if (!tracks.length) {
-    el.style.display = 'none';
-    el.innerHTML = '';
-    return;
-  }
+  // Pas encore de français : on propose de le chercher sur OpenSubtitles.
+  var hasFr = ficheSubTracks.some(function (s) { return /^fr/i.test(s.language || ''); });
   el.style.display = '';
+  el.classList.toggle('after-subs', ficheSubTracks.length > 0);
   var html = '<span class="fiche-subs-label">⬇ Télécharger</span>';
   tracks.forEach(function (s) {
     html += '<a class="sub-chip sub-dl" href="' + escHtml(s.url) + '/download?format=srt"'
       + ' download title="Télécharger « ' + escHtml(s.label) + ' » en .srt">'
       + escHtml(s.label) + ' <span class="sub-dl-ext">.srt</span></a>';
   });
+  if (ficheSubsFetching) {
+    html += '<span class="fiche-subs-loading">recherche sur OpenSubtitles…</span>';
+  } else if (!hasFr) {
+    html += '<button class="sub-chip sub-fetch" onclick="ficheFetchSubs()"'
+      + ' title="Chercher et télécharger un sous-titre pour ce film">🔎 Chercher sur OpenSubtitles</button>';
+  }
+  if (ficheSubsFetchMsg) {
+    html += '<span class="fiche-subs-loading">' + escHtml(ficheSubsFetchMsg) + '</span>';
+  }
   el.innerHTML = html;
+}
+
+// Recherche OpenSubtitles pour le film affiché (version sélectionnée).
+var ficheSubsFetching = false;
+var ficheSubsFetchMsg = '';
+function ficheFetchSubs() {
+  if (ficheSubsFetching || !currentFiche) return;
+  var qid = _ficheSelectedQ().id;
+  var myToken = ficheToken;
+  ficheSubsFetching = true;
+  ficheSubsFetchMsg = '';
+  renderFicheSubs();
+  fetch('/api/subtitles/fetch/' + qid, { method: 'POST' })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      ficheSubsFetching = false;
+      if (ficheToken !== myToken) return;   // fiche/version changée entre-temps
+      if (data.subtitle_tracks) ficheSubTracks = data.subtitle_tracks;
+      ficheSubsFetchMsg = data.ok ? '✓ sous-titre ajouté' : (data.info || 'aucun sous-titre trouvé');
+      renderFicheSubs();
+    })
+    .catch(function () {
+      ficheSubsFetching = false;
+      if (ficheToken !== myToken) return;
+      ficheSubsFetchMsg = 'erreur réseau';
+      renderFicheSubs();
+    });
 }
 
 function selectFicheSub(i) {
@@ -164,6 +199,8 @@ function loadFicheSubs(qid) {
   var myToken = ficheToken;
   ficheSubTracks   = [];
   ficheSelectedSub = null;
+  ficheSubsFetching = false;
+  ficheSubsFetchMsg = '';
   var subsEl = document.getElementById('ficheSubs');
   subsEl.style.display = '';
   subsEl.innerHTML = '<span class="fiche-subs-label">💬 Sous-titres</span>'

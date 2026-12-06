@@ -13,6 +13,7 @@ from flask import Blueprint, Response, jsonify, request, send_file
 
 from .. import library, scanner, state
 from ..media import subtitles as subs
+from ..providers.opensubtitles import download_subtitle_for
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,25 @@ def api_tracks_refresh(movie_id):
     if not movie:
         return jsonify({"error": "Film introuvable"}), 404
     return jsonify(subs.extract_tracks(movie))
+
+
+@bp.route("/api/subtitles/fetch/<movie_id>", methods=["POST"])
+def api_subtitles_fetch(movie_id):
+    """
+    Télécharge depuis OpenSubtitles un sous-titre pour CE film seulement
+    (français en priorité, anglais en secours s'il n'a encore rien), puis
+    ré-extrait ses pistes. Renvoie { ok, info, subtitle_tracks }.
+    """
+    movie = library.get_movie_by_id(movie_id)
+    if not movie:
+        return jsonify({"ok": False, "info": "Film introuvable"}), 404
+    ok, info = download_subtitle_for(movie)
+    data = subs.extract_tracks(movie, force=ok)
+    data = subs.with_sibling_subs(movie, data)
+    log.info("Recherche OpenSubtitles (%s) : %s", movie_id,
+             f"téléchargé ({info})" if ok else info)
+    return jsonify({"ok": ok, "info": info,
+                    "subtitle_tracks": data.get("subtitle_tracks", [])})
 
 
 @bp.route("/api/subtitles/scan", methods=["POST"])
