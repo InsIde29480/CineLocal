@@ -655,3 +655,43 @@ def find_external_source(video_path: str, language: str):
         if c.exists():
             return c
     return None
+
+
+# Balises WebVTT (<c.x>, <v Nom>, <00:01.000>…) : inutiles en SRT, sauf
+# l'italique/gras/souligné que la plupart des lecteurs SRT comprennent.
+_VTT_TAG_RE = re.compile(r'</?(?!/?[ibu]>)[^>]*>')
+
+
+def vtt_to_srt(text: str) -> str:
+    """
+    Convertit un texte WebVTT en SRT : numérotation des blocs, timecodes
+    HH:MM:SS,mmm, suppression de l'en-tête, des NOTE/STYLE/REGION et des
+    réglages de positionnement en fin de ligne de timecode.
+    """
+    text = text.replace('\r\n', '\n').replace('\r', '\n').lstrip('﻿')
+    out, n = [], 0
+    for block in re.split(r'\n\s*\n', text):
+        lines = [l for l in block.split('\n') if l.strip() != ''] if block.strip() else []
+        if not lines:
+            continue
+        # Ligne de timecode : la première contenant « --> » (un identifiant de
+        # repère peut la précéder ; l'en-tête WEBVTT/NOTE/STYLE n'en a pas).
+        ti = next((i for i, l in enumerate(lines) if '-->' in l), None)
+        if ti is None:
+            continue
+        start_s, _, end_s = lines[ti].partition('-->')
+        ms = _TS_RE.search(start_s)
+        me = _TS_RE.search(end_s)
+        if not ms or not me:
+            continue
+        start = _shift_ts(ms, 0).replace('.', ',')
+        end   = _shift_ts(me, 0).replace('.', ',')
+        body = [_VTT_TAG_RE.sub('', l) for l in lines[ti + 1:]]
+        body = [l.replace('&lt;', '<').replace('&gt;', '>')
+                 .replace('&nbsp;', ' ').replace('&amp;', '&') for l in body]
+        body = [l for l in body if l.strip()]
+        if not body:
+            continue
+        n += 1
+        out.append(f"{n}\n{start} --> {end}\n" + '\n'.join(body))
+    return '\n\n'.join(out) + '\n' if out else ''
