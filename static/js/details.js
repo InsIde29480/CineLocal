@@ -87,6 +87,27 @@ function renderFicheSubs() {
       + '" onclick="selectFicheSub(' + i + ')">' + escHtml(s.label) + '</button>';
   });
   el.innerHTML = html;
+  renderFicheSubsDownload();
+}
+
+// Téléchargement individuel des sous-titres (converti en .srt côté serveur).
+function renderFicheSubsDownload() {
+  var el = document.getElementById('ficheSubsDl');
+  if (!el) return;
+  var tracks = ficheSubTracks.filter(function (s) { return s.url; });
+  if (!tracks.length) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  el.style.display = '';
+  var html = '<span class="fiche-subs-label">⬇ Télécharger</span>';
+  tracks.forEach(function (s) {
+    html += '<a class="sub-chip sub-dl" href="' + escHtml(s.url) + '/download?format=srt"'
+      + ' download title="Télécharger « ' + escHtml(s.label) + ' » en .srt">'
+      + escHtml(s.label) + ' <span class="sub-dl-ext">.srt</span></a>';
+  });
+  el.innerHTML = html;
 }
 
 function selectFicheSub(i) {
@@ -147,6 +168,8 @@ function loadFicheSubs(qid) {
   subsEl.style.display = '';
   subsEl.innerHTML = '<span class="fiche-subs-label">💬 Sous-titres</span>'
     + '<span class="fiche-subs-loading">chargement…</span>';
+  var dlEl = document.getElementById('ficheSubsDl');
+  if (dlEl) { dlEl.style.display = 'none'; dlEl.innerHTML = ''; }
 
   fetch('/api/tracks/' + qid)
     .then(function (r) { return r.json(); })

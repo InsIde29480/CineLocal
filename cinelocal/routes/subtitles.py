@@ -5,7 +5,9 @@ la resynchronisation et décalage des timecodes.
 
 import logging
 import os
+import re
 from pathlib import Path
+from urllib.parse import quote
 
 from flask import Blueprint, Response, jsonify, request, send_file
 
@@ -173,3 +175,48 @@ def serve_subs(movie_id, idx):
     if vtt_path.exists():
         return send_file(str(vtt_path), mimetype="text/vtt")
     return Response("Sous-titres introuvables", status=404)
+
+
+@bp.route("/track/subs/<movie_id>/<int:idx>/download")
+def download_subs(movie_id, idx):
+    """
+    Télécharge un sous-titre en pièce jointe. ?format=srt (défaut) ou vtt.
+    Nom du fichier : <nom de la vidéo>.<langue>.srt, prêt à être posé à côté
+    de la vidéo dans n'importe quel lecteur.
+    """
+    if not re.fullmatch(r"[\w-]+", movie_id):
+        return Response("Identifiant invalide", status=400)
+    vtt_path = state.TRACKS_CACHE_DIR / movie_id / f"subs_{idx}.vtt"
+    if not vtt_path.exists():
+        return Response("Sous-titres introuvables", status=404)
+    fmt = request.args.get("format", "srt").lower()
+    if fmt not in ("srt", "vtt"):
+        fmt = "srt"
+
+    # Langue et nom de base, d'après les métadonnées en cache et la vidéo.
+    lang = None
+    meta = subs.read_cached_meta(movie_id)
+    if meta:
+        t = next((t for t in meta.get("subtitle_tracks", []) if t.get("index") == idx), None)
+        if t:
+            lang = t.get("language")
+    movie = library.get_movie_by_id(movie_id)
+    base = Path(movie["path"]).stem if movie and movie.get("path") else f"sous-titres_{idx}"
+    base = re.sub(r'[\\/:*?"<>|\r\n]+', "_", base).strip() or "sous-titres"
+    suffix = f".{lang}" if lang and lang != "und" else ""
+    filename = f"{base}{suffix}.{fmt}"
+
+    text = subs.decode_subtitle_bytes(vtt_path.read_bytes())
+    if fmt == "srt":
+        text = subs.vtt_to_srt(text)
+        mimetype = "application/x-subrip"
+    else:
+        mimetype = "text/vtt"
+
+    ascii_name = filename.encode("ascii", "replace").decode().replace("?", "_").replace('"', "_")
+    return Response(
+        text.encode("utf-8"),
+        mimetype=mimetype + "; charset=utf-8",
+        headers={"Content-Disposition":
+                 f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"},
+    )
