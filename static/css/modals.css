@@ -376,7 +376,8 @@
 }
 
 /* Ligne « Télécharger » des sous-titres (fiche film) */
-.fiche-subs-dl { margin-top: -1rem; }
+.fiche-subs.fiche-subs-dl { margin-top: 0; }
+.fiche-subs.fiche-subs-dl.after-subs { margin-top: -1rem; }
 a.sub-chip { text-decoration: none; display: inline-block; }
 .sub-dl-ext { opacity: 0.55; margin-left: 0.15rem; }
 .sub-chip.sub-dl:hover .sub-dl-ext { opacity: 1; }

@@ -24,7 +24,8 @@ et Deux modes de lecture : navigateur, Chromecast.
 - **Téléchargement automatique** des sous-titres **français** manquants via
   **OpenSubtitles** (appariement par empreinte du fichier ou identifiant TMDB)
 - **Téléchargement individuel** de chaque sous-titre depuis la fiche film
-  (converti en `.srt`, nommé `<vidéo>.<langue>.srt`)
+  (converti en `.srt`, nommé `<vidéo>.<langue>.srt`) ; s'il manque le français,
+  bouton **Chercher sur OpenSubtitles** pour ce film seul
 - **Sous-titres partagés** entre les versions d'un même film/épisode (HD ↔ 4K)
 - **Resynchronisation des sous-titres** décalés directement depuis l'interface
   (décalage ± en secondes, films et épisodes)
