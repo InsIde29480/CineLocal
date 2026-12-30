@@ -161,8 +161,10 @@ class Engine:
             "enable_lsd": False,                 # pas d'annonces sur le réseau local
             "enable_upnp": False,
             "enable_natpmp": False,
-            "active_downloads": config.TORRENT_MAX_ACTIVE,
-            "connections_limit": 150,
+            # Aucune file d'attente : un torrent sans source ne doit pas bloquer les autres.
+            "active_downloads": -1,
+            "active_limit": -1,
+            "connections_limit": 400,            # au total, partagé entre les torrents
             "stop_tracker_timeout": 2,
             "alert_mask": cat.error_notification | cat.storage_notification | cat.status_notification,
         })

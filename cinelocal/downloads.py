@@ -293,6 +293,24 @@ def retry(job_id: str) -> bool:
 
 # ─── Choix des fichiers du torrent ───────────────────────────────────────────
 
+def _still_to_write(job: dict) -> int:
+    """Octets que les AUTRES téléchargements vont encore écrire sur le même disque."""
+    disk = os.stat(job["root"]).st_dev
+    total = 0
+    with _lock:
+        for other in _jobs.values():
+            if other["id"] == job["id"] or other["status"] != "downloading":
+                continue
+            try:
+                if os.stat(other["root"]).st_dev != disk:
+                    continue
+            except OSError:
+                continue                            # disque absent
+            size = sum(f["size"] for f in other["files"] if not f["done"])
+            total += round(size * (1 - _live.get(other["id"], {}).get("progress", 0)))
+    return total
+
+
 def _plan(job: dict, files: list) -> tuple[list, str | None]:
     """
     Choisit les fichiers à télécharger et leur nom final.
@@ -340,10 +358,11 @@ def _plan(job: dict, files: list) -> tuple[list, str | None]:
 
     planned = [{"index": i, "path": path, "size": size, "stem": stem, "done": False, "made": []}
                for stem, (i, path, size) in sorted(chosen.items())]
-    need, free = sum(f["size"] for f in planned), shutil.disk_usage(job["root"]).free
+    need = sum(f["size"] for f in planned)
+    free = max(0, shutil.disk_usage(job["root"]).free - _still_to_write(job))
     if need > free:
         raise DownloadError(f"Place insuffisante : {need / 1e9:.1f} Go nécessaires, "
-                            f"{free / 1e9:.1f} Go libres")
+                            f"{free / 1e9:.1f} Go disponibles (téléchargements en cours déduits)")
     return planned, " ; ".join(notes) or None
 
 

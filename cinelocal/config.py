@@ -78,7 +78,6 @@ TORRENT_PORT      = 6881
 # lien reste bloqué sur « Recherche du torrent ».
 TORRENT_DHT_NODES = ("dht.libtorrent.org:25401,router.bittorrent.com:6881,"
                      "dht.transmissionbt.com:6881,router.utorrent.com:6881")
-TORRENT_MAX_ACTIVE = 3        # téléchargements simultanés, les suivants attendent
 
 # Recherche de torrents : greffons de qBittorrent (fichiers .py) déposés ici par
 # l'utilisateur. Dossier ignoré par git.

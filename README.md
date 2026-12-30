@@ -244,6 +244,8 @@ redémarrage du service reprend le travail en cours.
 - **Conversion** : mêmes règles que `convert_gui.ps1` (H.264, AAC stéréo). Un
   fichier déjà conforme n'est pas ré-encodé, et la vidéo est copiée telle quelle
   si seul l'audio pose problème. Le HDR est converti en SDR.
+- **Plusieurs à la fois** : tous les téléchargements avancent en même temps, sans
+  limite ; les conversions se font une par une.
 - Un fichier existant n'est **jamais écrasé**. Après une conversion réussie, le
   fichier téléchargé d'origine est supprimé ; le torrent n'est plus partagé.
 
