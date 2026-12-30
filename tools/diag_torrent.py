@@ -165,6 +165,8 @@ def main():
                 elif isinstance(a, lt.tracker_reply_alert):
                     trackers[a.url] = f"répond, {a.num_peers} pair(s)"
                 elif isinstance(a, lt.tracker_error_alert):
+                    if a.local_endpoint[0].startswith("fe80"):
+                        continue        # adresse IPv6 locale : jamais utilisable vers Internet
                     trackers.setdefault(a.url, f"ne répond pas : {a.error.message()}")
                 elif isinstance(a, lt.dht_get_peers_reply_alert):
                     dht_peers += a.num_peers()
@@ -179,7 +181,9 @@ def main():
         host = re.sub(r":\d+$", "", urlsplit(url).netloc)
         line(result.startswith("répond"), f"tracker {host} {result}")
     silent = len(params.trackers) - len(trackers)
-    if silent > 0:
+    if silent > 0 and found:
+        print(f"        {silent} tracker(s) pas encore interrogé(s) ou sans réponse (sans importance ici)")
+    elif silent > 0:
         line(False, f"{silent} tracker(s) sans aucune réponse")
     line(best > 0 or found, f"pairs connectés : {max(best, int(found))} au maximum")
     line(found, "métadonnées du torrent reçues")

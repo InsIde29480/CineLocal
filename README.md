@@ -250,13 +250,13 @@ sudo apt install python3-venv
 ```
 
 ```bash
-cd "$(systemctl show -p WorkingDirectory --value cinelocal)" && python3 -m venv --system-site-packages .venv && .venv/bin/pip install "libtorrent>=2.1.2"
+D=$(systemctl show -p WorkingDirectory --value cinelocal); cd "${D:?service cinelocal introuvable}" && python3 -m venv --system-site-packages .venv && .venv/bin/pip install "libtorrent>=2.1.2"
 ```
 
 Puis fais utiliser cet environnement par le service (toujours dans ce dossier) :
 
 ```bash
-sudo mkdir -p /etc/systemd/system/cinelocal.service.d && printf '[Service]\nExecStart=\nExecStart=%s/.venv/bin/python %s/server.py\n' "$PWD" "$PWD" | sudo tee /etc/systemd/system/cinelocal.service.d/venv.conf && sudo systemctl daemon-reload && sudo systemctl restart cinelocal
+ls server.py && sudo mkdir -p /etc/systemd/system/cinelocal.service.d && printf '[Service]\nExecStart=\nExecStart=%s/.venv/bin/python %s/server.py\n' "$PWD" "$PWD" | sudo tee /etc/systemd/system/cinelocal.service.d/venv.conf && sudo systemctl daemon-reload && sudo systemctl restart cinelocal
 ```
 
 ### VPN sur le serveur (à faire une fois)
