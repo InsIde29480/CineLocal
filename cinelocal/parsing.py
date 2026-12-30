@@ -133,6 +133,32 @@ def safe_name(name: str) -> str:
     return name.encode("utf-8")[:200].decode("utf-8", "ignore").strip(' .')
 
 
+def guess_name(release: str, series: bool) -> str:
+    """Nom proposé pour un torrent : « Mon film (2010) » ou « Ma série »."""
+    name = re.sub(r'^\s*(?:\[[^\]]*\]|www\.\S+(?:\s+-)?)\s*', '', release)
+    name = re.sub(r'[._]+', ' ', name)
+    if series:
+        name = re.split(r'\bS\d{1,2}(?:\s*-?\s*[SE]\d{1,3})*\b|\b\d{1,2}x\d{2,3}\b|'
+                        r'\b(?:saisons?|seasons?|int[ée]grale|complete)\b',
+                        name, maxsplit=1, flags=re.IGNORECASE)[0]
+    # Année : la dernière d'une suite (« Wonder Woman 1984 2020 »), jamais le
+    # tout premier mot (« 1917 2019 »).
+    year = re.search(r'(?<=\S)(?:[\s(\[]+(?:19[5-9]\d|20[0-3]\d)\b\)?)+', name)
+    title = name[:year.start()] if year else re.split(_RELEASE_TAGS, name, flags=re.IGNORECASE)[0]
+    if year and not series:
+        found = re.findall(r'\d{4}', year.group())
+        title = f"{' '.join([title.strip(' -([')] + found[:-1])} ({found[-1]})"
+    else:
+        title = title.strip(' -([')
+    return safe_name(title) or safe_name(release)
+
+
+def strip_quality(name: str) -> str:
+    """Nom sans marqueur de qualité, ajouté ensuite selon la version rangée."""
+    bare = re.sub(r'[\[(]?\b(?:4K|UHD|(?:2160|1440|1080|720|480)p)\b[\])]?', ' ', name, flags=re.IGNORECASE)
+    return safe_name(bare) or name
+
+
 def series_title(filename: str) -> str:
     name = Path(filename).stem
     name = re.sub(r'[Ss]\d{1,2}[Ee]\d{1,2}.*$', '', name)

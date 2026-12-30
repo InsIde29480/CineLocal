@@ -2,20 +2,23 @@
 // DOWNLOADS — modale « Ajouter » : formulaire (type, nom, lien torrent,
 // disque, emplacement) et suivi des téléchargements.
 // Dépend de : utils.js (escHtml, fmtSize, fmtDuration) ; catalogue.js
-// (loadMovies).
+// (loadMovies) ; torrent-search.js (la recherche, au-dessus du formulaire).
 // ═══════════════════════════════════════════════════════════════════
 
 var _dlTimer = null;
 var _dlKind = 'movie';
 var _dlSubmitting = false;
 var _dlDestinations = [];
-var _dlStatuses = {};        // id -> dernier état connu (pour détecter la fin)
+var _dlPlaced = null;        // fichiers déjà rangés (pour rafraîchir le catalogue)
+var _dlStatuses = {};        // id -> dernier état connu
+var _dlEngine = '';          // greffon d'où vient le lien, '' s'il est collé à la main
 
 function openDownloadsModal() {
   document.getElementById('downloads-modal').classList.add('open');
   document.body.style.overflow = 'hidden';
   _dlSetStatus('', '');
   loadDestinations();
+  loadSearchPlugins();
   fetchDownloads();
   if (!_dlTimer) _dlTimer = setInterval(fetchDownloads, 1500);
 }
@@ -23,6 +26,7 @@ function openDownloadsModal() {
 function closeDownloadsModal() {
   clearInterval(_dlTimer);
   _dlTimer = null;
+  stopTorrentSearch();
   document.getElementById('downloads-modal').classList.remove('open');
   document.body.style.overflow = '';
 }
@@ -44,34 +48,46 @@ function loadDestinations() {
     .then(function (r) { return r.json(); })
     .then(function (list) {
       _dlDestinations = list;
-      var select = document.getElementById('dlRoot');
-      var previous = select.value || localStorage.getItem('cinelocal-dl-root');
-      select.innerHTML = list.map(function (d) {
-        return '<option value="' + escHtml(d.path) + '">'
-          + fmtSize(Math.round(d.free / 1048576)) + ' libres — ' + escHtml(d.path) + '</option>';
-      }).join('') || '<option value="">Aucun dossier de films accessible</option>';
-      if (list.some(function (d) { return d.path === previous; })) select.value = previous;
+      ['', '4k'].forEach(function (version) {
+        var select = document.getElementById('dlRoot' + version);
+        var previous = select.value || localStorage.getItem('cinelocal-dl-root' + version);
+        select.innerHTML = list.map(function (d) {
+          return '<option value="' + escHtml(d.path) + '">'
+            + fmtSize(Math.round(d.free / 1048576)) + ' libres — ' + escHtml(d.path) + '</option>';
+        }).join('') || '<option value="">Aucun dossier de films accessible</option>';
+        if (list.some(function (d) { return d.path === previous; })) select.value = previous;
+      });
       onDownloadRootChange();
     })
     .catch(function () { _dlSetStatus('err', '✗ Serveur injoignable.'); });
 }
 
 function onDownloadRootChange() {
-  var root = document.getElementById('dlRoot').value;
-  var dest = _dlDestinations.find(function (d) { return d.path === root; });
-  document.getElementById('dlFolders').innerHTML = (dest ? dest.folders : []).map(function (f) {
-    return '<option value="' + escHtml(f) + '"></option>';
-  }).join('');
+  ['', '4k'].forEach(function (version) {
+    var root = document.getElementById('dlRoot' + version).value;
+    var dest = _dlDestinations.find(function (d) { return d.path === root; });
+    document.getElementById('dlFolders' + version).innerHTML = (dest ? dest.folders : []).map(function (f) {
+      return '<option value="' + escHtml(f) + '"></option>';
+    }).join('');
+  });
   updateDownloadPreview();
 }
 
 function updateDownloadPreview() {
-  var name = document.getElementById('dlName').value.replace(/[<>:"\/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim();
-  var folder = document.getElementById('dlFolder').value.trim().replace(/^[\/\\]+|[\/\\]+$/g, '');
-  var parts = [document.getElementById('dlRoot').value];
-  if (folder) parts.push(folder);
-  parts.push((name || '…') + (_dlKind === 'series' ? ' S01E01' : '') + '.mkv');
-  document.getElementById('dlPreview').textContent = '→ ' + parts.join('/');
+  var mode = document.getElementById('dlMode').value;
+  var both = mode === 'both';
+  document.getElementById('dlDest4k').style.display = both ? 'block' : 'none';
+  document.querySelectorAll('.dl-hd').forEach(function (el) { el.style.display = both ? '' : 'none'; });
+
+  var name = document.getElementById('dlName').value.replace(/[<>:"\/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim() || '…';
+  if (_dlKind === 'series') name += ' S01E01';
+  var path = function (version, file) {
+    var folder = document.getElementById('dlFolder' + version).value.trim().replace(/^[\/\\]+|[\/\\]+$/g, '');
+    return '→ ' + [document.getElementById('dlRoot' + version).value, folder, file + '.mkv'].filter(Boolean).join('/');
+  };
+  var lines = [path('', mode === '4k' ? name + ' 4K' : name)];
+  if (both) lines.unshift(path('4k', name + ' 4K'));
+  document.getElementById('dlPreview').textContent = lines.join('\n');
 }
 
 function _dlSetStatus(cls, text) {
@@ -89,8 +105,9 @@ function submitDownload() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      kind: _dlKind, name: value('dlName'), link: value('dlLink'),
+      kind: _dlKind, name: value('dlName'), link: value('dlLink'), engine: _dlEngine,
       root: document.getElementById('dlRoot').value, folder: value('dlFolder'),
+      root_4k: document.getElementById('dlRoot4k').value, folder_4k: value('dlFolder4k'),
       mode: value('dlMode'),
       season: _dlKind === 'series' ? value('dlSeason') : null,
       episode: _dlKind === 'series' ? value('dlEpisode') : null,
@@ -100,7 +117,10 @@ function submitDownload() {
     .then(function (res) {
       btn.disabled = _dlSubmitting = false;
       if (res.error) { _dlSetStatus('err', '✗ ' + res.error); return; }
-      localStorage.setItem('cinelocal-dl-root', document.getElementById('dlRoot').value);
+      ['', '4k'].forEach(function (version) {
+        localStorage.setItem('cinelocal-dl-root' + version, document.getElementById('dlRoot' + version).value);
+      });
+      _dlEngine = '';
       _dlSetStatus('ok', '✓ Téléchargement ajouté.');
       ['dlName', 'dlLink', 'dlEpisode'].forEach(function (id) { document.getElementById(id).value = ''; });
       updateDownloadPreview();
@@ -126,13 +146,13 @@ function renderDownloads(data) {
   problem.style.display = data.problem ? 'block' : 'none';
   document.getElementById('dlSubmit').disabled = _dlSubmitting || !!data.problem;
 
-  // Un téléchargement vient de se terminer : le catalogue a changé.
-  var finished = data.jobs.some(function (j) {
-    return j.status === 'done' && _dlStatuses[j.id] && _dlStatuses[j.id] !== 'done';
-  });
+  // Un fichier vient d'être rangé : le catalogue a changé.
+  var placed = JSON.stringify(data.jobs.map(function (j) { return [j.id, j.status === 'done', j.placed]; })
+    .filter(function (p) { return p[1] || p[2]; }));
+  if (_dlPlaced !== null && placed !== _dlPlaced) loadMovies();
+  _dlPlaced = placed;
   _dlStatuses = {};
   data.jobs.forEach(function (j) { _dlStatuses[j.id] = j.status; });
-  if (finished) loadMovies();
 
   document.getElementById('dlList').innerHTML = data.jobs.length
     ? data.jobs.map(function (j) { return _dlRow(j, !!data.problem); }).join('')
@@ -140,12 +160,13 @@ function renderDownloads(data) {
 }
 
 function _dlDetail(j, blocked) {
-  if (j.status === 'done')  return '✓ Dans la bibliothèque — ' + j.folder;
+  if (j.status === 'done')  return '✓ Dans la bibliothèque — ' + j.folders.join(' + ');
   if (j.status === 'error') return j.error;
   if (j.status === 'processing') return 'En attente de conversion…';
   var pct = Math.floor((j.progress || 0) * 100) + '%';
   var eta = j.eta ? ' · reste ' + (j.eta < 60 ? '< 1min' : fmtDuration(j.eta)) : '';
-  if (j.status === 'converting') return 'Conversion ' + pct + eta + (j.files_total > 1 ? ' · ' + (j.current || '') : '');
+  if (j.status === 'converting') return 'Conversion ' + pct + eta + (j.files_total > 1 ? ' · ' + (j.current || '') : '')
+    + (j.files_total === 1 && j.placed ? ' · version 4K déjà disponible' : '');
   if (blocked)     return 'En pause';
   if (j.queued)    return 'En file d’attente';
   if (j.status === 'metadata') return 'Recherche du torrent… · ' + (j.peers || 0) + ' pair(s)';

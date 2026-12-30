@@ -131,6 +131,7 @@ cinelocal/
 │   ├── library.py           #   scan de la bibliothèque (films/séries/qualités)
 │   ├── scanner.py           #   extraction en masse + analyse auto périodique
 │   ├── downloads.py         #   téléchargements : torrent → conversion → rangement
+│   ├── search.py            #   recherche de torrents (greffons qBittorrent)
 │   ├── media/               #   ffprobe.py, subtitles.py, streaming.py, convert.py
 │   ├── providers/           #   tmdb.py, opensubtitles.py, torrent.py
 │   └── routes/              #   routes HTTP (blueprints Flask)
@@ -140,7 +141,7 @@ cinelocal/
 │   │                        #   player, modals, responsive)
 │   └── js/                  #   logique front par fonctionnalité (utils, catalogue,
 │                            #   cast, options, player, details, subtitles, settings,
-│                            #   downloads, main)
+│                            #   downloads, torrent-search, main)
 ├── tools/                   # Outils de conversion (hors serveur)
 │   ├── convert_gui.ps1      #   IHM de conversion (Windows) — GPU/CPU, qualité, résolution
 │   ├── convert.ps1          #   conversion en ligne de commande (Windows)
@@ -220,12 +221,13 @@ Tout est enregistré côté serveur et rechargé au démarrage.
 
 Le bouton **＋ Ajouter** remplace le circuit « PC → conversion → WinSCP » :
 
-1. choisis **Film** ou **Série** et colle le **lien torrent** (`magnet:` ou
-   adresse d'un `.torrent`) ;
-2. donne le **nom final** — pour un film, avec l'année : `Mon film (2010)`
-   (ajoute `4K` à la fin pour une version 4K gardée telle quelle) ;
-3. choisis le **disque** (un des dossiers de films des Paramètres) et
-   l'**emplacement** (dossier existant, ou nouveau : `Séries/Ma série`).
+1. choisis **Film** ou **Série**, puis **recherche** un torrent (voir plus bas)
+   ou colle un **lien** (`magnet:` ou adresse d'un `.torrent`) ;
+2. donne le **nom final** — pour un film, avec l'année : `Mon film (2010)` ;
+3. choisis la **version à garder** : 1080p, 4K, ou les deux ;
+4. choisis le **disque** (un des dossiers de films des Paramètres) et
+   l'**emplacement** (dossier existant, ou nouveau : `Séries/Ma série`). Avec
+   « 4K + 1080p », chaque version a son disque et son emplacement.
 
 Le serveur télécharge, convertit si nécessaire, renomme puis range le fichier ;
 il apparaît alors dans le catalogue. La page peut être fermée entre-temps, et un
@@ -234,11 +236,44 @@ redémarrage du service reprend le travail en cours.
 - **Séries** : les épisodes sont nommés `Nom S01E02.mkv` d'après les numéros lus
   dans le torrent (saison entière acceptée). Ceux déjà présents sont ignorés.
 - **Films** : seule la plus grosse vidéo du torrent est gardée.
+- **4K + 1080p** : la 4K est le fichier d'origine, sans conversion, nommé
+  `Mon film (2010) 4K` ; elle est disponible tout de suite. La 1080p est créée
+  ensuite (de nombreuses heures sur un Raspberry Pi) sous le nom
+  `Mon film (2010)`. Le catalogue montre un seul film avec les deux qualités. Si
+  le torrent n'est pas en 4K, seule la 1080p est gardée.
 - **Conversion** : mêmes règles que `convert_gui.ps1` (H.264, AAC stéréo). Un
   fichier déjà conforme n'est pas ré-encodé, et la vidéo est copiée telle quelle
   si seul l'audio pose problème. Le HDR est converti en SDR.
 - Un fichier existant n'est **jamais écrasé**. Après une conversion réussie, le
   fichier téléchargé d'origine est supprimé ; le torrent n'est plus partagé.
+
+### Recherche intégrée (greffons de qBittorrent)
+
+CineLocal ne fournit aucun moteur de recherche : il utilise les **greffons de ton
+qBittorrent**, y compris Jackett. Sur le PC, ouvre ce dossier :
+
+```
+%LOCALAPPDATA%\qBittorrent\nova3\engines
+```
+
+et copie ses fichiers `.py` (et `jackett.json`) sur le serveur, dans un dossier
+`greffons` à côté de `server.py`. La recherche s'active sans redémarrage. Si un
+site ne répond plus, remplace son greffon par une version à jour.
+
+- Les résultats sont triés par **sources** (▲) : le nombre de personnes qui ont le
+  fichier complet. Plus il y en a, plus le téléchargement a de chances d'être
+  rapide ; à 0, il a peu de chances d'aboutir.
+- **Filtres** : qualité, greffon, tri et mots. `multi -cam` garde les noms qui
+  contiennent « multi » et retire ceux qui contiennent « cam ».
+- **Jackett** : l'adresse et la clé API sont dans `jackett.json`. `127.0.0.1` y
+  désigne le serveur ; si Jackett tourne sur ton PC, mets l'adresse du PC (et
+  autorise l'accès externe dans Jackett).
+- La recherche passe par l'interface du VPN, comme les téléchargements. Seules les
+  adresses du réseau local (Jackett) sont jointes directement.
+
+> Un greffon est un programme qui s'exécute sur ton serveur : n'installe que ceux
+> dont tu connais la provenance. Ne télécharge que ce que tu as le droit de
+> télécharger.
 
 ### Installer le moteur torrent (à faire une fois)
 

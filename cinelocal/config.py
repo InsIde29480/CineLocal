@@ -80,6 +80,11 @@ TORRENT_DHT_NODES = ("dht.libtorrent.org:25401,router.bittorrent.com:6881,"
                      "dht.transmissionbt.com:6881,router.utorrent.com:6881")
 TORRENT_MAX_ACTIVE = 3        # téléchargements simultanés, les suivants attendent
 
+# Recherche de torrents : greffons de qBittorrent (fichiers .py) déposés ici par
+# l'utilisateur. Dossier ignoré par git.
+SEARCH_PLUGINS_DIR = Path(__file__).parent.parent / "greffons"
+SEARCH_TIMEOUT     = 60       # secondes laissées à chaque greffon
+
 # Formats acceptés EN ENTRÉE (convertis ou remuxés en .mkv si besoin).
 VIDEO_INPUT_EXTS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".wmv", ".flv",
                     ".webm", ".ts", ".m2ts", ".mpg", ".mpeg"}

@@ -14,12 +14,12 @@
 
   <!-- Feuilles de style par fonctionnalité (base.css d'abord : variables,
        responsive.css en dernier : surcharges mobile). ?v=N = cache-busting. -->
-  <link rel="stylesheet" href="/static/css/base.css?v=16" />
-  <link rel="stylesheet" href="/static/css/nav.css?v=16" />
-  <link rel="stylesheet" href="/static/css/catalogue.css?v=16" />
-  <link rel="stylesheet" href="/static/css/player.css?v=16" />
-  <link rel="stylesheet" href="/static/css/modals.css?v=16" />
-  <link rel="stylesheet" href="/static/css/responsive.css?v=16" />
+  <link rel="stylesheet" href="/static/css/base.css?v=17" />
+  <link rel="stylesheet" href="/static/css/nav.css?v=17" />
+  <link rel="stylesheet" href="/static/css/catalogue.css?v=17" />
+  <link rel="stylesheet" href="/static/css/player.css?v=17" />
+  <link rel="stylesheet" href="/static/css/modals.css?v=17" />
+  <link rel="stylesheet" href="/static/css/responsive.css?v=17" />
 </head>
 
 <body>
@@ -217,9 +217,34 @@
             <button class="sync-dir-btn active" id="dlKindMovie"  onclick="setDownloadKind('movie')">🎬 Film</button>
             <button class="sync-dir-btn"        id="dlKindSeries" onclick="setDownloadKind('series')">📺 Série</button>
           </div>
+          <form class="ts-bar" onsubmit="startTorrentSearch(event)">
+            <input type="search" id="tsWords" class="set-input" autocomplete="off" spellcheck="false" placeholder="Rechercher un torrent…" aria-label="Rechercher un torrent">
+            <button class="btn-cast-launch" id="tsButton" type="submit">🔍 Rechercher</button>
+          </form>
+          <div class="set-status" id="tsStatus"></div>
+          <div id="tsPanel" style="display:none">
+            <div class="ts-filters">
+              <input type="search" id="tsFilter" class="set-input" autocomplete="off" spellcheck="false" placeholder="Filtrer : multi -cam" title="Tous les mots doivent être présents ; -mot pour exclure" aria-label="Filtrer les résultats" oninput="renderTorrentResults()">
+              <select id="tsQuality" class="set-input" aria-label="Qualité" onchange="renderTorrentResults()">
+                <option value="">Qualité</option>
+                <option value="2160">4K</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+              </select>
+              <select id="tsEngine" class="set-input" aria-label="Greffon" onchange="renderTorrentResults()"></select>
+              <select id="tsSort" class="set-input" aria-label="Tri" onchange="renderTorrentResults()">
+                <option value="seeds">+ de sources</option>
+                <option value="big">+ gros</option>
+                <option value="small">+ petit</option>
+                <option value="date">+ récent</option>
+              </select>
+            </div>
+            <div class="sync-preview" id="tsCount"></div>
+            <div class="ts-list" id="tsList"></div>
+          </div>
           <label class="set-field">
             <span class="set-label">Lien torrent</span>
-            <input type="text" id="dlLink" class="set-input" autocomplete="off" spellcheck="false" placeholder="magnet:?xt=…  ou  https://…/fichier.torrent">
+            <input type="text" id="dlLink" class="set-input" autocomplete="off" spellcheck="false" placeholder="magnet:?xt=…  ou  https://…/fichier.torrent" oninput="_dlEngine = ''">
           </label>
           <label class="set-field">
             <span class="set-label" id="dlNameLabel">Nom du film — avec l’année pour trouver la bonne affiche</span>
@@ -239,22 +264,37 @@
             <div class="set-hint">À laisser vide en général : les numéros sont lus dans les fichiers du torrent, y compris pour une saison entière.</div>
           </div>
           <label class="set-field">
-            <span class="set-label">Disque de stockage</span>
-            <select id="dlRoot" class="set-input" onchange="onDownloadRootChange()"></select>
-          </label>
-          <label class="set-field">
-            <span class="set-label">Emplacement — dossier existant ou nouveau</span>
-            <input type="text" id="dlFolder" class="set-input" list="dlFolders" autocomplete="off" spellcheck="false" placeholder="Action" oninput="updateDownloadPreview()">
-            <datalist id="dlFolders"></datalist>
-          </label>
-          <label class="set-field">
-            <span class="set-label">Conversion</span>
-            <select id="dlMode" class="set-input">
-              <option value="1080p">Si nécessaire : H.264 1080p max + AAC stéréo (Chromecast)</option>
-              <option value="original">Si nécessaire : H.264 + AAC stéréo, résolution d'origine</option>
-              <option value="none">Ne pas convertir</option>
+            <span class="set-label">Version à garder</span>
+            <select id="dlMode" class="set-input" onchange="updateDownloadPreview()">
+              <option value="1080p">1080p — convertie si nécessaire (Chromecast)</option>
+              <option value="both">4K + 1080p — deux fichiers, chacun son emplacement</option>
+              <option value="4k">4K seulement — fichier d'origine, sans conversion</option>
+              <option value="original">Résolution d'origine — convertie en H.264 si nécessaire</option>
+              <option value="none">Ne rien convertir</option>
             </select>
           </label>
+          <div id="dlDest4k" style="display:none">
+            <label class="set-field">
+              <span class="set-label">Disque de stockage de la version 4K</span>
+              <select id="dlRoot4k" class="set-input" onchange="onDownloadRootChange()"></select>
+            </label>
+            <label class="set-field">
+              <span class="set-label">Emplacement de la version 4K — dossier existant ou nouveau</span>
+              <input type="text" id="dlFolder4k" class="set-input" list="dlFolders4k" autocomplete="off" spellcheck="false" placeholder="Action" oninput="updateDownloadPreview()">
+              <datalist id="dlFolders4k"></datalist>
+            </label>
+          </div>
+          <div>
+            <label class="set-field">
+              <span class="set-label">Disque de stockage <span class="dl-hd">de la version 1080p</span></span>
+              <select id="dlRoot" class="set-input" onchange="onDownloadRootChange()"></select>
+            </label>
+            <label class="set-field">
+              <span class="set-label">Emplacement <span class="dl-hd">de la version 1080p</span> — dossier existant ou nouveau</span>
+              <input type="text" id="dlFolder" class="set-input" list="dlFolders" autocomplete="off" spellcheck="false" placeholder="Action" oninput="updateDownloadPreview()">
+              <datalist id="dlFolders"></datalist>
+            </label>
+          </div>
           <div class="sync-preview" id="dlPreview"></div>
           <div class="set-status" id="dlStatus"></div>
         </div>
@@ -460,15 +500,16 @@
 
   <!-- Scripts par fonctionnalité, chargés dans l'ordre des dépendances
        (utils.js d'abord, main.js en dernier). ?v=N = cache-busting. -->
-  <script src="/static/js/utils.js?v=16"></script>
-  <script src="/static/js/catalogue.js?v=16"></script>
-  <script src="/static/js/cast.js?v=16"></script>
-  <script src="/static/js/options.js?v=16"></script>
-  <script src="/static/js/player.js?v=16"></script>
-  <script src="/static/js/details.js?v=16"></script>
-  <script src="/static/js/subtitles.js?v=16"></script>
-  <script src="/static/js/settings.js?v=16"></script>
-  <script src="/static/js/downloads.js?v=16"></script>
-  <script src="/static/js/main.js?v=16"></script>
+  <script src="/static/js/utils.js?v=17"></script>
+  <script src="/static/js/catalogue.js?v=17"></script>
+  <script src="/static/js/cast.js?v=17"></script>
+  <script src="/static/js/options.js?v=17"></script>
+  <script src="/static/js/player.js?v=17"></script>
+  <script src="/static/js/details.js?v=17"></script>
+  <script src="/static/js/subtitles.js?v=17"></script>
+  <script src="/static/js/settings.js?v=17"></script>
+  <script src="/static/js/downloads.js?v=17"></script>
+  <script src="/static/js/torrent-search.js?v=17"></script>
+  <script src="/static/js/main.js?v=17"></script>
 </body>
 </html>

@@ -17,8 +17,11 @@ from .. import config
 
 log = logging.getLogger(__name__)
 
-# Modes proposés à l'ajout d'un téléchargement.
-MODES = ("1080p", "original", "none")
+# Versions qu'un téléchargement peut produire :
+#   1080p     H.264 1080p max + AAC, en ne convertissant que si nécessaire
+#   original  idem, sans réduire l'image
+#   4k, none  fichier gardé tel quel (remis en .mkv si besoin)
+VERSIONS = ("1080p", "original", "4k", "none")
 ENCODERS = ("cpu", "vaapi", "nvidia", "v4l2m2m")
 
 _SUBS_TO_SRT = {"mov_text", "text", "webvtt"}                  # non copiables en MKV
@@ -94,7 +97,14 @@ def _audio_ok(stream: dict) -> bool:
             and "HE" not in str(stream.get("profile", "")).upper())
 
 
-def build_command(src: Path, dst: Path, mode: str, encoder: str) -> tuple[list | None, float]:
+def is_4k(path: Path) -> bool:
+    """Vrai pour une image 4K, même recadrée (3840×1600)."""
+    return any(int(s.get("width") or 0) >= 3200 or int(s.get("height") or 0) >= 1700
+               for s in _probe(path).get("streams", [])
+               if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic"))
+
+
+def build_command(src: Path, dst: Path, version: str, encoder: str) -> tuple[list | None, float]:
     """
     (commande ffmpeg, durée en secondes). La commande est None quand le fichier
     est déjà conforme : il suffit alors de le renommer.
@@ -108,9 +118,9 @@ def build_command(src: Path, dst: Path, mode: str, encoder: str) -> tuple[list |
     audios = [s for s in streams if s.get("codec_type") == "audio"]
     subs   = [s for s in streams if s.get("codec_type") == "subtitle"]
 
-    keep = mode == "none"
+    keep = version in ("4k", "none")
     high_bit  = bool(re.search(r"(10|12|16)(le|be)", video.get("pix_fmt") or ""))
-    downscale = mode == "1080p" and (int(video.get("height") or 0) > 1080
+    downscale = version == "1080p" and (int(video.get("height") or 0) > 1080
                                      or int(video.get("width") or 0) > 1920)
     encode_video = not keep and (
         video.get("codec_name") not in config.VIDEO_OK or high_bit or downscale)
