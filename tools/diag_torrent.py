@@ -13,6 +13,7 @@ contenir une clé personnelle). Dure moins d'une minute.
 import json
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -79,6 +80,18 @@ def sysctl(name):
         return "?"
 
 
+def reply_device(interface):
+    """Interface par laquelle Linux renvoie un paquet portant l'adresse du VPN."""
+    def ip(*args):
+        return subprocess.run(["ip", "-4", *args], capture_output=True, text=True).stdout
+    try:
+        address = re.search(r"inet ([\d.]+)", ip("-o", "addr", "show", "dev", interface))
+        route = re.search(r" dev (\S+)", ip("route", "get", "1.1.1.1", "from", address.group(1)))
+        return route.group(1)
+    except (OSError, AttributeError):
+        return "?"
+
+
 def main():
     warnings.simplefilter("ignore", DeprecationWarning)
     interface = load(".cinelocal_settings.json").get("torrent_interface") or "tun0"
@@ -90,6 +103,10 @@ def main():
     print(f"1. Réseau par l'interface « {interface} »")
     tcp = line(tcp_works(device), "connexion TCP vers Internet")
     udp = line(udp_works(device), "échange UDP vers Internet")
+    if device:
+        back = reply_device(device)
+        line(back == device, f"réponses automatiques de Linux renvoyées par {back}"
+             + ("" if back == device else " : fuite possible, installe deploy/vpn-route.sh (README)"))
     strict = "1" == max(sysctl("all"), sysctl(interface))    # Linux applique le plus grand des deux
     print(f"        rp_filter : all={sysctl('all')} {interface}={sysctl(interface)}")
     if not tcp and not udp:
@@ -170,7 +187,11 @@ def main():
     print("3. Conclusion")
     replies = any(r.startswith("répond") for r in trackers.values())
     announced = dht_peers or any(re.search(r"[1-9]\d* pair", r) for r in trackers.values())
-    if found:
+    if not listening:
+        print(f"  libtorrent {lt.__version__} ne voit pas l'interface « {interface} », alors qu'elle marche.\n"
+              "  Bug connu, corrigé dans la version 2.1.2 : voir « Dépannage » dans le README.\n"
+              "  Ni le VPN ni le torrent ne sont en cause.")
+    elif found:
         print("  Ce torrent fonctionne par le VPN : relance-le depuis CineLocal.")
     elif not resolved:
         print("  Le serveur n'arrive pas à traduire les noms de domaine : problème de DNS, pas de torrent.")

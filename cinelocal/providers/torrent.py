@@ -166,6 +166,10 @@ class Engine:
         })
         self._handles = {}
 
+    def listening(self) -> bool:
+        """Faux si libtorrent n'a pu ouvrir aucun port sur l'interface."""
+        return self._session.is_listening()
+
     def ids(self) -> list:
         return list(self._handles)
 
