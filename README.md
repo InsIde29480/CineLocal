@@ -246,6 +246,10 @@ Avec un service systemd installé comme indiqué plus bas, crée un environnemen
 Python qui reprend les paquets apt et y ajoute libtorrent :
 
 ```bash
+sudo apt install python3-venv
+```
+
+```bash
 cd "$(systemctl show -p WorkingDirectory --value cinelocal)" && python3 -m venv --system-site-packages .venv && .venv/bin/pip install "libtorrent>=2.1.2"
 ```
 
