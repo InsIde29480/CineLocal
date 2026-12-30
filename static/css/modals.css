@@ -380,7 +380,7 @@
 .dl-cols { display: flex; gap: 0.8rem; }
 .dl-cols .set-field { flex: 1; min-width: 0; }
 #dlEpisodeRow { flex-direction: column; margin-bottom: 0.8rem; }
-#dlPreview { word-break: break-all; }
+#dlPreview { word-break: break-all; white-space: pre-line; }
 .dl-problem {
   font-family: 'DM Mono', monospace; font-size: 0.72rem; line-height: 1.5;
   color: var(--gold2); background: rgba(201,168,76,0.08);
@@ -407,6 +407,43 @@
 }
 .dl-row.error .dl-detail { color: #ff8080; }
 .dl-row.done .dl-detail { color: var(--gold); }
+
+/* ─── Recherche de torrents ──────────────────────────────────────────── */
+#downloads-modal .subs-container { width: min(95vw, 760px); }
+.ts-bar { display: flex; gap: 0.6rem; }
+.ts-bar .set-input { flex: 1; min-width: 0; }
+.ts-bar .btn-cast-launch:disabled { opacity: 0.4; cursor: default; }
+.ts-filters { display: grid; grid-template-columns: 1.6fr 1fr 1.2fr 1fr; gap: 0.5rem; }
+.ts-filters .set-input { font-size: 0.72rem; padding: 0.5rem; }
+.ts-list {
+  margin: 0.4rem 0 1.2rem; max-height: 42vh; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--surface);
+}
+.ts-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--border); }
+.ts-row:last-child { border-bottom: none; }
+.ts-row:hover { background: rgba(255,255,255,0.04); }
+.ts-pick {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.8rem;
+  background: none; border: none; cursor: pointer; text-align: left;
+  color: var(--text); padding: 0.55rem 0.75rem;
+}
+.ts-seeds { flex: 0 0 4.2rem; font-family: 'DM Mono', monospace; font-size: 0.78rem; }
+.ts-seeds.good { color: #6fcf7f; }
+.ts-seeds.fair { color: var(--gold); }
+.ts-seeds.poor { color: #ff8080; }
+.ts-text { min-width: 0; }
+.ts-name { display: block; font-family: 'Crimson Pro', serif; font-size: 0.95rem; overflow-wrap: anywhere; }
+.ts-info { font-family: 'DM Mono', monospace; font-size: 0.62rem; color: var(--muted); }
+.ts-page {
+  display: flex; align-items: center; padding: 0 0.9rem;
+  color: var(--muted); text-decoration: none;
+}
+.ts-page:hover { color: var(--gold); }
+@media (max-width: 640px) {
+  .ts-filters { grid-template-columns: 1fr 1fr; }
+  .ts-bar { flex-direction: column; }
+  .ts-bar .btn-cast-launch { justify-content: center; }
+}
 
 /* Ligne « Télécharger » des sous-titres (fiche film) */
 .fiche-subs.fiche-subs-dl { margin-top: 0; }

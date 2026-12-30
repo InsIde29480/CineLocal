@@ -29,9 +29,9 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config, library, state
+from . import config, library, search, state
 from .media import convert
-from .parsing import guess_episode, safe_name
+from .parsing import guess_episode, safe_name, strip_quality
 from .providers import torrent
 from .providers.torrent import TorrentError
 from .scanner import start_subtitle_scan
@@ -83,6 +83,9 @@ def _load():
         _trash.extend(data.get("trash", []))
         for job in data.get("jobs", []):
             _jobs[job["id"]] = job
+            if "outputs" not in job:                # enregistré avant les versions multiples
+                job["outputs"] = [{"version": job.pop("mode"), "root": job["root"],
+                                   "folder": job.pop("folder")}]
             if job["status"] in _PROCESS_STATES:    # interrompu par un redémarrage
                 job["status"] = "processing"
                 _todo.put(job["id"])
@@ -129,8 +132,10 @@ def network_problem() -> str | None:
 
 def list_jobs() -> dict:
     with _lock:
-        jobs = [{k: j.get(k) for k in ("id", "kind", "name", "status", "error", "note", "folder")}
-                | {"files_total": len(j["files"]),
+        jobs = [{k: j.get(k) for k in ("id", "kind", "name", "status", "error", "note")}
+                | {"folders": list(dict.fromkeys(o["folder"] for o in j["outputs"])),
+                   "placed": sum(len(f.get("made", ())) for f in j["files"]),
+                   "files_total": len(j["files"]),
                    "files_done": sum(f["done"] for f in j["files"])}
                 | _live.get(j["id"], {})
                 for j in sorted(_jobs.values(), key=lambda j: j["added_at"], reverse=True)]
@@ -171,33 +176,58 @@ def _existing(folder: Path, stem: str) -> bool:
     return any((folder / f"{stem}{ext}").exists() for ext in config.SUPPORTED_EXTS)
 
 
-def add(kind: str, name: str, link: str, root: str, folder: str, mode: str,
-        season: int | None, episode: int | None) -> str:
+def _destination(version: str, root: str, folder: str) -> dict:
+    base = next((d for d in state.MOVIES_DIRS if str(d) == root), None)
+    if base is None or not base.is_dir():
+        raise DownloadError("Disque de destination introuvable")
+    return {"version": version, "root": str(base), "folder": str(_resolve_folder(base, folder))}
+
+
+def _stem(base: str, version: str) -> str:
+    """Le marqueur « 4K » permet à la bibliothèque de reconnaître la version."""
+    return f"{base} 4K" if version == "4k" else base
+
+
+def _missing(outputs: list, base: str) -> list:
+    """Versions qui ne sont pas encore dans leur dossier."""
+    return [o for o in outputs if not _existing(Path(o["folder"]), _stem(base, o["version"]))]
+
+
+def add(kind: str, name: str, link: str, engine: str, mode: str, root: str, folder: str,
+        root_4k: str, folder_4k: str, season: int | None, episode: int | None) -> str:
+    """
+    `mode` : une version de `convert.VERSIONS`, ou « both » pour garder la 4K
+    (dans root_4k/folder_4k) ET une version 1080p (dans root/folder).
+    `engine` : greffon de recherche d'où vient le lien, sinon vide.
+    """
     problem = network_problem()
     if problem:
         raise DownloadError(problem)
     if kind not in ("movie", "series"):
         raise DownloadError("Choisis film ou série")
-    if mode not in convert.MODES:
-        raise DownloadError("Mode de conversion inconnu")
+    if mode != "both" and mode not in convert.VERSIONS:
+        raise DownloadError("Version inconnue")
     name = safe_name(name)
+    if mode in ("4k", "both"):
+        name = strip_quality(name)
     if not name:
         raise DownloadError("Indique le nom du film ou de la série")
-    base = next((d for d in state.MOVIES_DIRS if str(d) == root), None)
-    if base is None or not base.is_dir():
-        raise DownloadError("Disque de destination introuvable")
-    dest = _resolve_folder(base, folder)
-    if kind == "movie" and _existing(dest, name):
+    # Le travail se fait sur le disque de la première version : en 4K, le fichier
+    # téléchargé y reste, sans copie.
+    outputs = ([_destination("4k", root_4k, folder_4k), _destination("1080p", root, folder)]
+               if mode == "both" else [_destination(mode, root, folder)])
+    if kind == "movie" and not _missing(outputs, name):
         raise DownloadError(f"« {name} » existe déjà dans ce dossier")
 
     try:
-        magnet, content, digest = torrent.resolve_link(link, SETTINGS["torrent_interface"])
-    except TorrentError as e:
+        content = search.fetch(engine, link) if engine else None
+        magnet, content, digest = torrent.resolve_link(content or link, SETTINGS["torrent_interface"])
+    except (TorrentError, search.SearchError) as e:
         raise DownloadError(str(e))
 
     job = {
         "id": uuid.uuid4().hex[:12], "kind": kind, "name": name, "magnet": magnet,
-        "hash": digest, "root": str(base), "folder": str(dest), "mode": mode,
+        "hash": digest, "root": outputs[0]["root"], "outputs": outputs,
         "season": season, "episode": episode, "files": [], "downloaded": False,
         "status": "metadata", "error": None, "note": None, "added_at": time.time(),
     }
@@ -207,10 +237,14 @@ def add(kind: str, name: str, link: str, root: str, folder: str, mode: str,
                 continue
             if other["hash"] == digest:
                 raise DownloadError(f"Ce torrent est déjà dans la liste (« {other['name']} »)")
-            if kind == other["kind"] == "movie" and (other["folder"], other["name"]) == (str(dest), name):
+            if kind == other["kind"] == "movie" and other["name"] == name and any(
+                    (o["folder"], o["version"]) == (p["folder"], p["version"])
+                    for o in outputs for p in other["outputs"]):
                 raise DownloadError(f"« {name} » est déjà en cours de téléchargement")
         try:
-            _work_dir(job).mkdir(parents=True)
+            for o in outputs:                       # sert aussi de témoin, voir _check_disk
+                (Path(o["root"]) / config.DOWNLOADS_DIRNAME).mkdir(exist_ok=True)
+            _work_dir(job).mkdir()
             if content:
                 (_work_dir(job) / "source.torrent").write_bytes(content)
         except OSError as e:
@@ -221,7 +255,7 @@ def add(kind: str, name: str, link: str, root: str, folder: str, mode: str,
         for old in finished[_KEEP_FINISHED:]:
             del _jobs[old["id"]]
         _save()
-    log.info("Téléchargement ajouté : %s → %s", name, dest)
+    log.info("Téléchargement ajouté : %s → %s", name, " + ".join(o["folder"] for o in outputs))
     _wake.set()
     return job["id"]
 
@@ -259,6 +293,24 @@ def retry(job_id: str) -> bool:
 
 # ─── Choix des fichiers du torrent ───────────────────────────────────────────
 
+def _still_to_write(job: dict) -> int:
+    """Octets que les AUTRES téléchargements vont encore écrire sur le même disque."""
+    disk = os.stat(job["root"]).st_dev
+    total = 0
+    with _lock:
+        for other in _jobs.values():
+            if other["id"] == job["id"] or other["status"] != "downloading":
+                continue
+            try:
+                if os.stat(other["root"]).st_dev != disk:
+                    continue
+            except OSError:
+                continue                            # disque absent
+            size = sum(f["size"] for f in other["files"] if not f["done"])
+            total += round(size * (1 - _live.get(other["id"], {}).get("progress", 0)))
+    return total
+
+
 def _plan(job: dict, files: list) -> tuple[list, str | None]:
     """
     Choisit les fichiers à télécharger et leur nom final.
@@ -269,7 +321,7 @@ def _plan(job: dict, files: list) -> tuple[list, str | None]:
     if not videos:
         raise DownloadError("Aucune vidéo dans ce torrent (archive ou autre contenu)")
     videos.sort(key=lambda f: f[2], reverse=True)       # à cible égale, le plus gros gagne
-    folder, notes, chosen = Path(job["folder"]), [], {}
+    notes, chosen = [], {}
 
     if job["kind"] == "movie":
         chosen[job["name"]] = videos[0]
@@ -290,7 +342,7 @@ def _plan(job: dict, files: list) -> tuple[list, str | None]:
             stem = f"{job['name']} S{ep[0]:02d}E{ep[1]:02d}"
             if stem in chosen:
                 doubles += 1
-            elif _existing(folder, stem):
+            elif not _missing(job["outputs"], stem):
                 present += 1
             else:
                 chosen[stem] = f
@@ -304,12 +356,13 @@ def _plan(job: dict, files: list) -> tuple[list, str | None]:
             hint = " Recommence en indiquant la saison et l'épisode." if unknown and not present else ""
             raise DownloadError(f"Rien à télécharger ({' ; '.join(notes)}).{hint}")
 
-    planned = [{"index": i, "path": path, "size": size, "stem": stem, "done": False}
+    planned = [{"index": i, "path": path, "size": size, "stem": stem, "done": False, "made": []}
                for stem, (i, path, size) in sorted(chosen.items())]
-    need, free = sum(f["size"] for f in planned), shutil.disk_usage(job["root"]).free
+    need = sum(f["size"] for f in planned)
+    free = max(0, shutil.disk_usage(job["root"]).free - _still_to_write(job))
     if need > free:
         raise DownloadError(f"Place insuffisante : {need / 1e9:.1f} Go nécessaires, "
-                            f"{free / 1e9:.1f} Go libres")
+                            f"{free / 1e9:.1f} Go disponibles (téléchargements en cours déduits)")
     return planned, " ; ".join(notes) or None
 
 
@@ -475,10 +528,52 @@ def _move_into_place(src: Path, dest: Path):
             raise
         # Sous-dossier monté sur un autre disque : copie sous un nom caché
         # (ignoré par le scan) puis renommage.
-        part = dest.with_name(f".{dest.name}.part")
+        _copy_into_place(src, dest)
+        src.unlink()
+
+
+def _copy_into_place(src: Path, dest: Path):
+    part = dest.with_name(f".{dest.name}.part")
+    try:
         shutil.copyfile(src, part)
         os.rename(part, dest)
-        src.unlink()
+    except OSError:
+        part.unlink(missing_ok=True)                # disque plein : ne rien laisser
+        raise
+
+
+def _check_disk(output: dict):
+    """Un disque démonté laisse un dossier vide : ne jamais écrire à sa place."""
+    if not (Path(output["root"]) / config.DOWNLOADS_DIRNAME).is_dir():
+        raise DownloadError(f"Disque absent : {output['root']}")
+
+
+def _place(job_id: str, f: dict, output: dict, result: Path, keep: bool):
+    """
+    Range une version. `keep` : `result` sert encore (la 1080p reste à faire à
+    partir du fichier 4K), il est donc rangé sans être déplacé.
+    """
+    _check_disk(output)
+    dest = Path(output["folder"]) / f"{_stem(f['stem'], output['version'])}{result.suffix.lower()}"
+    if keep:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(result, dest)                   # immédiat, sans place supplémentaire
+        except OSError:
+            _copy_into_place(result, dest)
+    else:
+        _move_into_place(result, dest)              # hors verrou : peut être une longue copie
+    with _lock:
+        if job_id not in _jobs:                     # annulé pendant le déplacement
+            dest.unlink(missing_ok=True)
+            return
+        f["made"].append(output["version"])
+        _save()
+
+
+def _refresh_library():
+    library.invalidate_cache()
+    library.get_movies()
 
 
 def _process(job_id: str):
@@ -487,7 +582,7 @@ def _process(job_id: str):
         if job is None or job["status"] != "processing":
             return
         files = job["files"]
-    work, folder = _work_dir(job), Path(job["folder"])
+    work = _work_dir(job)
     if not work.is_dir():
         raise DownloadError("Disque de destination absent ou dossier de travail supprimé")
 
@@ -498,43 +593,37 @@ def _process(job_id: str):
         if not src.is_file() or src.stat().st_size != f["size"]:
             _update(job_id, downloaded=False)       # « Réessayer » reprendra le torrent
             raise DownloadError(f"Fichier téléchargé incomplet : {src.name}")
-        if _existing(folder, f["stem"]):
-            raise DownloadError(f"« {f['stem']} » existe déjà dans {folder}")
+        made = f.setdefault("made", [])
+        outputs = job["outputs"]
+        if any(o["version"] == "4k" for o in outputs) and not convert.is_4k(src):
+            # Pas de fausse 4K : la 1080p suffit, ou le fichier est gardé sans marqueur.
+            outputs = ([o for o in outputs if o["version"] != "4k"]
+                       or [{**o, "version": "none"} for o in outputs])
+            note = "le fichier téléchargé n'est pas en 4K : pas de version 4K"
+            if note not in (job["note"] or ""):
+                _update(job_id, note=" ; ".join(filter(None, [job["note"], note])))
+        todo = [o for o in _missing(outputs, f["stem"]) if o["version"] not in made]
+        if not todo and not made and job["kind"] == "movie":
+            raise DownloadError(f"« {f['stem']} » existe déjà dans {outputs[0]['folder']}")
 
-        cmd, duration = convert.build_command(src, out, job["mode"], SETTINGS["convert_encoder"])
-        result, ext = src, src.suffix.lower()
-        if cmd:
-            if not _update(job_id, status="converting"):
-                return
-            log.info("Conversion : %s", f["stem"])
-            # Repart d'un dossier neuf : si un ffmpeg a survécu à un arrêt brutal
-            # du serveur, il n'écrit plus que dans un fichier déjà supprimé.
-            shutil.rmtree(out.parent, ignore_errors=True)
+        for n, output in enumerate(todo):
+            last = n == len(todo) - 1
+            _check_disk(output)                     # avant des heures de conversion
+            cmd, duration = convert.build_command(src, out, output["version"], SETTINGS["convert_encoder"])
+            if not cmd:
+                _place(job_id, f, output, src, keep=not last)
+            else:
+                if not _update(job_id, status="converting"):
+                    return
+                _convert(job_id, f["stem"], cmd, out, duration)
+                _place(job_id, f, output, out, keep=False)
+            with _lock:
+                if job_id not in _jobs:
+                    return
+            if not last:
+                _refresh_library()                  # la 4K est lisible sans attendre la 1080p
 
-            def on_start(proc):
-                with _lock:
-                    _procs[job_id] = proc
-                    if job_id not in _jobs:         # supprimé juste avant le départ
-                        proc.kill()
-
-            def on_progress(fraction, eta):
-                with _lock:
-                    if job_id in _jobs:
-                        _live[job_id] = {"progress": fraction, "eta": eta, "current": f["stem"]}
-
-            try:
-                convert.run(cmd, out, duration, on_start, on_progress)
-            finally:
-                with _lock:
-                    _procs.pop(job_id, None)
-            result, ext = out, ".mkv"
-
-        dest = folder / f"{f['stem']}{ext}"
-        _move_into_place(result, dest)              # hors verrou : peut être une longue copie
         with _lock:
-            if job_id not in _jobs:                 # annulé pendant le déplacement
-                dest.unlink(missing_ok=True)
-                return
             f["done"] = True
             _save()
         src.unlink(missing_ok=True)                 # libère la place au fur et à mesure
@@ -543,11 +632,35 @@ def _process(job_id: str):
         _live.pop(job_id, None)
         _update(job_id, status="done")
     shutil.rmtree(work, ignore_errors=True)
-    log.info("Téléchargement rangé : %s → %s", job["name"], folder)
+    log.info("Téléchargement rangé : %s → %s", job["name"],
+             " + ".join(o["folder"] for o in job["outputs"]))
 
-    library.invalidate_cache()
-    library.get_movies()
+    _refresh_library()
     start_subtitle_scan()
+
+
+def _convert(job_id: str, label: str, cmd: list, out: Path, duration: float):
+    log.info("Conversion : %s", label)
+    # Repart d'un dossier neuf : si un ffmpeg a survécu à un arrêt brutal du
+    # serveur, il n'écrit plus que dans un fichier déjà supprimé.
+    shutil.rmtree(out.parent, ignore_errors=True)
+
+    def on_start(proc):
+        with _lock:
+            _procs[job_id] = proc
+            if job_id not in _jobs:                 # supprimé juste avant le départ
+                proc.kill()
+
+    def on_progress(fraction, eta):
+        with _lock:
+            if job_id in _jobs:
+                _live[job_id] = {"progress": fraction, "eta": eta, "current": label}
+
+    try:
+        convert.run(cmd, out, duration, on_start, on_progress)
+    finally:
+        with _lock:
+            _procs.pop(job_id, None)
 
 
 def _process_loop():

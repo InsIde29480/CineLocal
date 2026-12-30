@@ -42,7 +42,8 @@ def api_add():
     if not isinstance(body, dict):
         return jsonify({"error": "Requête invalide"}), 400
     text = {k: str(body.get(k) or "").strip()
-            for k in ("kind", "name", "link", "root", "folder", "mode")}
+            for k in ("kind", "name", "link", "engine", "mode",
+                      "root", "folder", "root_4k", "folder_4k")}
     try:
         job_id = downloads.add(**text, season=_number(body.get("season"), 99),
                                episode=_number(body.get("episode"), 999))

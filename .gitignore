@@ -12,6 +12,9 @@ venv/
 .cinelocal_downloads.json
 .cinelocal_downloads/
 
+# ── Greffons de recherche qBittorrent (déposés par l'utilisateur) ─────────
+greffons/
+
 # ── Fichiers produits par les scripts de conversion ───────────────────────
 *_out.mkv
 

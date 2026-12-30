@@ -14,6 +14,7 @@ métier vit dans les modules du package :
     cinelocal/library.py        scan de la bibliothèque (films/séries/qualités)
     cinelocal/scanner.py        extraction en masse + analyse auto périodique
     cinelocal/downloads.py      téléchargements : torrent → conversion → rangement
+    cinelocal/search.py         recherche de torrents (greffons qBittorrent)
     cinelocal/media/            ffprobe, sous-titres, streaming, conversion
     cinelocal/providers/        clients TMDB et OpenSubtitles, moteur torrent
     cinelocal/routes/           routes HTTP (blueprints Flask)
