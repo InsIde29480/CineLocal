@@ -2,3 +2,6 @@
 flask>=2.0
 requests>=2.25
 waitress>=2.0
+# Optionnel : téléchargements depuis l'interface (bouton « Ajouter »).
+# Pas de version pip pour les processeurs 32 bits (sinon : apt install python3-libtorrent).
+libtorrent>=2.0.4 ; platform_machine == "x86_64" or platform_machine == "aarch64"

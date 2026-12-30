@@ -15,6 +15,7 @@ STATIC_DIR       = Path(__file__).parent.parent / "static"
 TMDB_CACHE_FILE  = Path.home() / "storage/6TO/.tmdb_cache.json"
 TRACKS_CACHE_DIR = Path.home() / "storage/6TO/.tracks_cache"
 SETTINGS_FILE    = Path.home() / "storage/6TO/.cinelocal_settings.json"
+DOWNLOADS_FILE   = Path.home() / "storage/6TO/.cinelocal_downloads.json"
 
 SUPPORTED_EXTS   = {".mp4", ".mkv"}
 HOST             = "0.0.0.0"
@@ -65,6 +66,25 @@ SUBS_ACCEPT_ALL_LANGS = True
 # qu'elle avance — elle ne s'arrête que si elle est réellement bloquée.
 SUBS_TIMEOUT_EMBEDDED = 300   # 5 min sans aucune avancée : extraction depuis un MKV
 SUBS_TIMEOUT_EXTERNAL = 180   # 3 min sans aucune avancée : conversion .srt -> .vtt
+
+# ─── Téléchargements (torrents) et conversion automatique ────────────────────
+# Dossier de travail créé dans CHAQUE dossier de films (même disque que la
+# destination : le rangement final est un simple renommage). Le point initial
+# le rend invisible pour le scan de la bibliothèque.
+DOWNLOADS_DIRNAME = ".cinelocal_downloads"
+TORRENT_PORT      = 6881
+TORRENT_MAX_ACTIVE = 3        # téléchargements simultanés, les suivants attendent
+
+# Formats acceptés EN ENTRÉE (convertis ou remuxés en .mkv si besoin).
+VIDEO_INPUT_EXTS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".wmv", ".flv",
+                    ".webm", ".ts", ".m2ts", ".mpg", ".mpeg"}
+
+# Qualité de conversion (équivalent des réglages de tools/convert_gui.ps1).
+# Un NAS est bien plus lent qu'un PC avec GPU : preset rapide par défaut.
+CONVERT_QUALITY    = 20            # CRF / CQ / QP, plus bas = meilleur
+CONVERT_CPU_PRESET = "veryfast"
+CONVERT_V4L2_BITRATE = "8M"        # l'encodeur du Raspberry Pi 4 n'a pas de CRF
+CONVERT_VAAPI_DEVICE = "/dev/dri/renderD128"
 
 # ─── Types MIME servis en streaming ──────────────────────────────────────────
 MIME_MAP = {

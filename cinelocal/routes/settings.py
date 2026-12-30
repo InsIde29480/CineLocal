@@ -7,6 +7,8 @@ from flask import Blueprint, jsonify, request
 
 from .. import library, state
 from .. import settings as settings_mod
+from ..media.convert import ENCODERS
+from ..providers.torrent import list_interfaces
 from ..settings import SETTINGS, SETTINGS_LOCK, save_settings
 
 bp = Blueprint("settings", __name__)
@@ -33,6 +35,9 @@ def api_get_settings():
             ],
             "auto_scan_enabled":          bool(SETTINGS["auto_scan_enabled"]),
             "auto_scan_interval_minutes": SETTINGS["auto_scan_interval_minutes"],
+            "torrent_interface":          SETTINGS["torrent_interface"],
+            "interfaces":                 list_interfaces(),
+            "convert_encoder":            SETTINGS["convert_encoder"],
         })
 
 
@@ -86,6 +91,13 @@ def api_save_settings():
             new["auto_scan_interval_minutes"] = max(5, int(body["auto_scan_interval_minutes"]))
         except (TypeError, ValueError):
             pass
+
+    # Téléchargements : interface réseau (VPN) et encodeur de conversion.
+    interface = body.get("torrent_interface")
+    if isinstance(interface, str) and re.fullmatch(r"\*|[\w.@-]{0,15}", interface):
+        new["torrent_interface"] = interface
+    if body.get("convert_encoder") in ENCODERS:
+        new["convert_encoder"] = body["convert_encoder"]
 
     ok = save_settings(new)
 

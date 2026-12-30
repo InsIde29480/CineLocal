@@ -168,14 +168,14 @@
 }
 .episode-play:hover { filter: brightness(1.15); }
 
-/* ─── Enveloppe commune : modales sous-titres / paramètres / resynchro ─ */
-#subs-modal, #settings-modal, #subsync-modal {
+/* ─── Enveloppe commune : modales sous-titres, paramètres, téléchargements…  */
+#subs-modal, #settings-modal, #subsync-modal, #downloads-modal {
   position: fixed; inset: 0; z-index: 320;
   background: rgba(0,0,0,0.88);
   display: flex; align-items: center; justify-content: center;
   opacity: 0; pointer-events: none; transition: opacity .3s; padding: 2rem;
 }
-#subs-modal.open, #settings-modal.open, #subsync-modal.open { opacity: 1; pointer-events: all; }
+#subs-modal.open, #settings-modal.open, #subsync-modal.open, #downloads-modal.open { opacity: 1; pointer-events: all; }
 .subs-container {
   background: var(--bg2); border: 1px solid var(--border);
   border-radius: 6px; width: min(95vw, 620px);
@@ -184,7 +184,8 @@
 }
 #subs-modal.open .subs-container,
 #settings-modal.open .subs-container,
-#subsync-modal.open .subs-container { transform: scale(1); }
+#subsync-modal.open .subs-container,
+#downloads-modal.open .subs-container { transform: scale(1); }
 
 /* ─── Resynchro des sous-titres ──────────────────────────────────────── */
 .sync-list {
@@ -374,6 +375,38 @@
   padding: 1rem 1.5rem; border-top: 1px solid var(--border);
   display: flex; gap: 0.6rem; justify-content: flex-end; flex-wrap: wrap;
 }
+
+/* ─── Téléchargements ────────────────────────────────────────────────── */
+.dl-cols { display: flex; gap: 0.8rem; }
+.dl-cols .set-field { flex: 1; min-width: 0; }
+#dlEpisodeRow { flex-direction: column; margin-bottom: 0.8rem; }
+#dlPreview { word-break: break-all; }
+.dl-problem {
+  font-family: 'DM Mono', monospace; font-size: 0.72rem; line-height: 1.5;
+  color: var(--gold2); background: rgba(201,168,76,0.08);
+  border: 1px solid rgba(201,168,76,0.4); border-radius: 4px;
+  padding: 0.7rem 0.85rem; margin-bottom: 1.2rem;
+}
+.dl-row {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 4px; padding: 0.7rem 0.85rem; margin-bottom: 0.6rem;
+}
+.dl-row.error { border-color: rgba(229,48,48,0.4); }
+.dl-head { display: flex; align-items: center; gap: 0.5rem; }
+.dl-name { flex: 1; min-width: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.dl-count { font-family: 'DM Mono', monospace; font-size: 0.65rem; color: var(--gold); }
+.dl-btn {
+  background: none; border: 1px solid var(--border); border-radius: 3px;
+  color: var(--muted); width: 32px; height: 32px; cursor: pointer; flex-shrink: 0;
+}
+.dl-btn:hover { border-color: var(--gold); color: var(--gold); }
+.dl-row .subs-progress-bar { height: 6px; margin: 0.5rem 0 0.1rem; }
+.dl-detail {
+  font-family: 'DM Mono', monospace; font-size: 0.66rem; line-height: 1.5;
+  color: var(--muted); margin-top: 0.35rem; overflow-wrap: anywhere;
+}
+.dl-row.error .dl-detail { color: #ff8080; }
+.dl-row.done .dl-detail { color: var(--gold); }
 
 /* Ligne « Télécharger » des sous-titres (fiche film) */
 .fiche-subs.fiche-subs-dl { margin-top: 0; }

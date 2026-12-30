@@ -9,6 +9,8 @@ venv/
 .tracks_cache/
 .tmdb_cache.json
 .cinelocal_settings.json
+.cinelocal_downloads.json
+.cinelocal_downloads/
 
 # ── Fichiers produits par les scripts de conversion ───────────────────────
 *_out.mkv

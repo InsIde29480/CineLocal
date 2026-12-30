@@ -25,8 +25,11 @@ document.getElementById('settings-modal').addEventListener('click', function (e)
 document.getElementById('subsync-modal').addEventListener('click', function (e) {
   if (e.target === document.getElementById('subsync-modal')) closeSubSyncModal();
 });
+document.getElementById('downloads-modal').addEventListener('click', function (e) {
+  if (e.target === document.getElementById('downloads-modal')) closeDownloadsModal();
+});
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape') { closePlayer(); closeSeriesModal(); closeCastOptions(); closeMovieModal(); closeSubsModal(); closeSettingsModal(); closeSubSyncModal(); }
+  if (e.key === 'Escape') { closePlayer(); closeSeriesModal(); closeCastOptions(); closeMovieModal(); closeSubsModal(); closeSettingsModal(); closeSubSyncModal(); closeDownloadsModal(); }
 });
 
 // Démarrage : applique le mode mémorisé puis charge le catalogue.
