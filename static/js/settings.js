@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
 // SETTINGS — modale des paramètres (chemins, clés API, analyse auto).
 // Tout est enregistré côté serveur via /api/settings.
-// Dépend de : catalogue.js (loadMovies).
+// Dépend de : utils.js (escHtml) ; catalogue.js (loadMovies).
 // ═══════════════════════════════════════════════════════════════════
 
 function openSettingsModal() {
@@ -19,6 +19,8 @@ function openSettingsModal() {
       document.getElementById('setOsLangs').value = s.opensubtitles_langs || 'fr, en';
       document.getElementById('setAutoEnabled').checked = s.auto_scan_enabled !== false;
       document.getElementById('setAutoInterval').value  = s.auto_scan_interval_minutes || 60;
+      renderInterfaceOptions(s.interfaces || [], s.torrent_interface || '');
+      document.getElementById('setEncoder').value = s.convert_encoder || 'cpu';
       var pass = document.getElementById('setOsPass');
       pass.value = '';
       pass.placeholder = s.opensubtitles_password_set
@@ -34,6 +36,22 @@ function openSettingsModal() {
     .catch(function () {
       document.getElementById('setStatus').textContent = 'Impossible de charger les paramètres.';
     });
+}
+
+// Interfaces actives du serveur, plus celle déjà choisie même si elle est
+// absente (VPN coupé), pour ne pas la perdre en enregistrant.
+function renderInterfaceOptions(interfaces, current) {
+  var options = [['', '— à choisir (téléchargements bloqués) —']];
+  interfaces.forEach(function (i) { options.push([i.name, i.name + (i.vpn ? ' — VPN' : ' — pas un VPN connu')]); });
+  if (current && current !== '*' && !interfaces.some(function (i) { return i.name === current; })) {
+    options.push([current, current + ' — déconnectée']);
+  }
+  options.push(['*', 'Toutes, SANS VPN (IP visible)']);
+  var select = document.getElementById('setTorrentIf');
+  select.innerHTML = options.map(function (o) {
+    return '<option value="' + escHtml(o[0]) + '">' + escHtml(o[1]) + '</option>';
+  }).join('');
+  select.value = current;
 }
 
 function closeSettingsModal() {
@@ -58,6 +76,8 @@ function saveSettings() {
     opensubtitles_password: document.getElementById('setOsPass').value,
     auto_scan_enabled:          document.getElementById('setAutoEnabled').checked,
     auto_scan_interval_minutes: document.getElementById('setAutoInterval').value,
+    torrent_interface:          document.getElementById('setTorrentIf').value,
+    convert_encoder:            document.getElementById('setEncoder').value,
   };
 
   fetch('/api/settings', {

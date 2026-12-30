@@ -13,8 +13,9 @@ métier vit dans les modules du package :
     cinelocal/parsing.py        analyse des noms de fichiers + ids stables
     cinelocal/library.py        scan de la bibliothèque (films/séries/qualités)
     cinelocal/scanner.py        extraction en masse + analyse auto périodique
-    cinelocal/media/            ffprobe, sous-titres, streaming/transcodage
-    cinelocal/providers/        clients TMDB et OpenSubtitles
+    cinelocal/downloads.py      téléchargements : torrent → conversion → rangement
+    cinelocal/media/            ffprobe, sous-titres, streaming, conversion
+    cinelocal/providers/        clients TMDB et OpenSubtitles, moteur torrent
     cinelocal/routes/           routes HTTP (blueprints Flask)
 """
 
@@ -23,7 +24,7 @@ import threading
 
 from waitress import serve
 
-from cinelocal import config, create_app, state
+from cinelocal import config, create_app, downloads, state
 from cinelocal.library import get_movies
 from cinelocal.scanner import auto_scan_loop, start_subtitle_scan
 
@@ -52,5 +53,8 @@ if __name__ == "__main__":
 
     # Analyse automatique périodique (nouveaux films + extraction + téléchargement FR).
     threading.Thread(target=auto_scan_loop, daemon=True).start()
+
+    # Téléchargements (reprend ceux interrompus par un redémarrage).
+    downloads.start()
 
     serve(app, host=config.HOST, port=config.PORT, threads=8)

@@ -14,12 +14,12 @@
 
   <!-- Feuilles de style par fonctionnalité (base.css d'abord : variables,
        responsive.css en dernier : surcharges mobile). ?v=N = cache-busting. -->
-  <link rel="stylesheet" href="/static/css/base.css?v=15" />
-  <link rel="stylesheet" href="/static/css/nav.css?v=15" />
-  <link rel="stylesheet" href="/static/css/catalogue.css?v=15" />
-  <link rel="stylesheet" href="/static/css/player.css?v=15" />
-  <link rel="stylesheet" href="/static/css/modals.css?v=15" />
-  <link rel="stylesheet" href="/static/css/responsive.css?v=15" />
+  <link rel="stylesheet" href="/static/css/base.css?v=16" />
+  <link rel="stylesheet" href="/static/css/nav.css?v=16" />
+  <link rel="stylesheet" href="/static/css/catalogue.css?v=16" />
+  <link rel="stylesheet" href="/static/css/player.css?v=16" />
+  <link rel="stylesheet" href="/static/css/modals.css?v=16" />
+  <link rel="stylesheet" href="/static/css/responsive.css?v=16" />
 </head>
 
 <body>
@@ -39,6 +39,7 @@
         <button class="mode-btn"        data-mode="tv"    onclick="setMode('tv')">📺</button>
       </div>
       <button class="btn-refresh" onclick="refreshMovies()">↺</button>
+      <button class="btn-refresh" id="downloadsBtn" onclick="openDownloadsModal()" title="Ajouter un film ou une série">＋<span class="btn-label"> Ajouter</span></button>
       <button class="btn-refresh" id="subsScanBtn" onclick="openSubsModal()" title="Extraction des sous-titres">💬<span class="btn-label"> Sous-titres</span></button>
       <button class="btn-refresh" id="settingsBtn" onclick="openSettingsModal()" title="Paramètres">⚙<span class="btn-label"> Paramètres</span></button>
       <google-cast-launcher id="castBtn"></google-cast-launcher>
@@ -193,6 +194,86 @@
     </div>
   </div>
 
+  <!-- MODAL TÉLÉCHARGEMENTS (ajout d'un film / d'une série par torrent) -->
+  <div id="downloads-modal">
+    <div class="subs-container">
+      <div class="subs-header">
+        <div>
+          <div class="subs-title">＋ Ajouter un film ou une série</div>
+          <div class="subs-sub">Téléchargé, converti et rangé par le serveur</div>
+        </div>
+        <button class="icon-btn" onclick="closeDownloadsModal()">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="subs-body">
+        <div class="dl-problem" id="dlProblem" style="display:none"></div>
+
+        <div class="set-group">
+          <div class="sync-dir">
+            <button class="sync-dir-btn active" id="dlKindMovie"  onclick="setDownloadKind('movie')">🎬 Film</button>
+            <button class="sync-dir-btn"        id="dlKindSeries" onclick="setDownloadKind('series')">📺 Série</button>
+          </div>
+          <label class="set-field">
+            <span class="set-label">Lien torrent</span>
+            <input type="text" id="dlLink" class="set-input" autocomplete="off" spellcheck="false" placeholder="magnet:?xt=…  ou  https://…/fichier.torrent">
+          </label>
+          <label class="set-field">
+            <span class="set-label" id="dlNameLabel">Nom du film — avec l’année pour trouver la bonne affiche</span>
+            <input type="text" id="dlName" class="set-input" autocomplete="off" spellcheck="false" placeholder="Mon film (2010)" oninput="updateDownloadPreview()">
+          </label>
+          <div id="dlEpisodeRow" style="display:none">
+            <div class="dl-cols">
+              <label class="set-field">
+                <span class="set-label">Saison</span>
+                <input type="number" id="dlSeason" class="set-input" min="0" max="99" placeholder="auto">
+              </label>
+              <label class="set-field">
+                <span class="set-label">Épisode</span>
+                <input type="number" id="dlEpisode" class="set-input" min="0" max="999" placeholder="auto">
+              </label>
+            </div>
+            <div class="set-hint">À laisser vide en général : les numéros sont lus dans les fichiers du torrent, y compris pour une saison entière.</div>
+          </div>
+          <label class="set-field">
+            <span class="set-label">Disque de stockage</span>
+            <select id="dlRoot" class="set-input" onchange="onDownloadRootChange()"></select>
+          </label>
+          <label class="set-field">
+            <span class="set-label">Emplacement — dossier existant ou nouveau</span>
+            <input type="text" id="dlFolder" class="set-input" list="dlFolders" autocomplete="off" spellcheck="false" placeholder="Action" oninput="updateDownloadPreview()">
+            <datalist id="dlFolders"></datalist>
+          </label>
+          <label class="set-field">
+            <span class="set-label">Conversion</span>
+            <select id="dlMode" class="set-input">
+              <option value="1080p">Si nécessaire : H.264 1080p max + AAC stéréo (Chromecast)</option>
+              <option value="original">Si nécessaire : H.264 + AAC stéréo, résolution d'origine</option>
+              <option value="none">Ne pas convertir</option>
+            </select>
+          </label>
+          <div class="sync-preview" id="dlPreview"></div>
+          <div class="set-status" id="dlStatus"></div>
+        </div>
+
+        <div class="set-group">
+          <div class="set-group-title">Téléchargements</div>
+          <div id="dlList"></div>
+        </div>
+      </div>
+
+      <div class="subs-footer">
+        <button class="btn-cast-cancel" onclick="closeDownloadsModal()">Fermer</button>
+        <button class="btn-cast-launch" id="dlSubmit" onclick="submitDownload()">
+          <span>⬇ Télécharger</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL PARAMÈTRES -->
   <div id="settings-modal">
     <div class="subs-container">
@@ -263,6 +344,24 @@
             <input type="number" id="setAutoInterval" class="set-input" min="5" step="5" placeholder="60">
           </label>
           <div class="set-hint">Détecte les films ajoutés, extrait leurs sous-titres et télécharge le français manquant. Minimum 5 min.</div>
+        </div>
+
+        <div class="set-group">
+          <div class="set-group-title">⬇ Téléchargements</div>
+          <label class="set-field">
+            <span class="set-label">Encodeur de conversion (matériel du serveur)</span>
+            <select id="setEncoder" class="set-input">
+              <option value="cpu">CPU (libx264) — fonctionne partout, lent</option>
+              <option value="vaapi">Intel / AMD (VAAPI)</option>
+              <option value="nvidia">NVIDIA (NVENC)</option>
+              <option value="v4l2m2m">Raspberry Pi 4 (V4L2)</option>
+            </select>
+          </label>
+          <label class="set-field">
+            <span class="set-label">Interface réseau des torrents (VPN)</span>
+            <select id="setTorrentIf" class="set-input"></select>
+          </label>
+          <div class="set-hint">Les torrents ne passent que par cette interface : si le VPN se coupe, ils s'arrêtent. Connecte le VPN sur le serveur pour la voir apparaître (souvent <code>tun0</code> ou <code>wg0</code>).</div>
         </div>
 
         <div class="set-group">
@@ -361,14 +460,15 @@
 
   <!-- Scripts par fonctionnalité, chargés dans l'ordre des dépendances
        (utils.js d'abord, main.js en dernier). ?v=N = cache-busting. -->
-  <script src="/static/js/utils.js?v=15"></script>
-  <script src="/static/js/catalogue.js?v=15"></script>
-  <script src="/static/js/cast.js?v=15"></script>
-  <script src="/static/js/options.js?v=15"></script>
-  <script src="/static/js/player.js?v=15"></script>
-  <script src="/static/js/details.js?v=15"></script>
-  <script src="/static/js/subtitles.js?v=15"></script>
-  <script src="/static/js/settings.js?v=15"></script>
-  <script src="/static/js/main.js?v=15"></script>
+  <script src="/static/js/utils.js?v=16"></script>
+  <script src="/static/js/catalogue.js?v=16"></script>
+  <script src="/static/js/cast.js?v=16"></script>
+  <script src="/static/js/options.js?v=16"></script>
+  <script src="/static/js/player.js?v=16"></script>
+  <script src="/static/js/details.js?v=16"></script>
+  <script src="/static/js/subtitles.js?v=16"></script>
+  <script src="/static/js/settings.js?v=16"></script>
+  <script src="/static/js/downloads.js?v=16"></script>
+  <script src="/static/js/main.js?v=16"></script>
 </body>
 </html>

@@ -31,6 +31,9 @@ et Deux modes de lecture : navigateur, Chromecast.
   (décalage ± en secondes, films et épisodes)
 - **Analyse automatique périodique** : détecte les nouveaux films, extrait les
   sous-titres et télécharge le français manquant, à intervalle réglable
+- **Ajout de films et séries depuis le site** : colle un lien torrent, choisis
+  le nom, le disque et le dossier ; le serveur télécharge (à travers le VPN),
+  convertit si besoin, renomme et range
 - **Onglet Paramètres** : toute la configuration (clés API, dossiers, langues,
   analyse auto) se règle **depuis le site**, sans éditer les fichiers
 - **Plusieurs dossiers de films** (multi-disques) scannés ensemble
@@ -65,6 +68,7 @@ Dépendances Python — deux possibilités :
 ```bash
 # Option A (recommandée sur Raspberry Pi OS) : paquets Debian
 sudo apt install python3-flask python3-requests python3-waitress
+sudo apt install python3-libtorrent      # optionnel : bouton « Ajouter »
 
 # Option B : environnement virtuel
 python3 -m venv .venv
@@ -123,15 +127,17 @@ cinelocal/
 │   ├── parsing.py           #   analyse des noms de fichiers + ids stables
 │   ├── library.py           #   scan de la bibliothèque (films/séries/qualités)
 │   ├── scanner.py           #   extraction en masse + analyse auto périodique
-│   ├── media/               #   ffprobe.py, subtitles.py, streaming.py
-│   ├── providers/           #   tmdb.py, opensubtitles.py
+│   ├── downloads.py         #   téléchargements : torrent → conversion → rangement
+│   ├── media/               #   ffprobe.py, subtitles.py, streaming.py, convert.py
+│   ├── providers/           #   tmdb.py, opensubtitles.py, torrent.py
 │   └── routes/              #   routes HTTP (blueprints Flask)
 ├── static/                  # Interface web
 │   ├── index.html           #   structure de la page
 │   ├── css/                 #   styles par fonctionnalité (base, nav, catalogue,
 │   │                        #   player, modals, responsive)
 │   └── js/                  #   logique front par fonctionnalité (utils, catalogue,
-│                            #   cast, options, player, details, subtitles, settings, main)
+│                            #   cast, options, player, details, subtitles, settings,
+│                            #   downloads, main)
 ├── tools/                   # Outils de conversion (hors serveur)
 │   ├── convert_gui.ps1      #   IHM de conversion (Windows) — GPU/CPU, qualité, résolution
 │   ├── convert.ps1          #   conversion en ligne de commande (Windows)
@@ -145,7 +151,9 @@ cinelocal/
 > Fichiers générés au premier lancement (à côté du dossier de films ou dans le
 > répertoire configuré) : `.tracks_cache/` (sous-titres VTT + métadonnées),
 > `.tmdb_cache.json` (posters/synopsis), `.cinelocal_settings.json` (paramètres
-> réglés depuis l'interface).
+> réglés depuis l'interface), `.cinelocal_downloads.json` (liste des
+> téléchargements) et, dans chaque dossier de films, `.cinelocal_downloads/`
+> (fichiers en cours, supprimés une fois le film rangé).
 
 ---
 
@@ -195,9 +203,99 @@ configurer sans toucher aux fichiers :
 - **OpenSubtitles** — clé API, identifiant, mot de passe et ordre des langues
   (`fr, en`) pour le téléchargement des sous-titres.
 - **Analyse automatique** — activer/désactiver et régler l'intervalle (min. 5 min).
+- **Téléchargements** — interface réseau du VPN et encodeur de conversion (voir
+  [Ajouter un film ou une série](#ajouter-un-film-ou-une-série)).
 - **Outils** — accès à la **resynchronisation des sous-titres** (voir ci-dessous).
 
 Tout est enregistré côté serveur et rechargé au démarrage.
+
+---
+
+## Ajouter un film ou une série
+
+Le bouton **＋ Ajouter** remplace le circuit « PC → conversion → WinSCP » :
+
+1. choisis **Film** ou **Série** et colle le **lien torrent** (`magnet:` ou
+   adresse d'un `.torrent`) ;
+2. donne le **nom final** — pour un film, avec l'année : `Mon film (2010)`
+   (ajoute `4K` à la fin pour une version 4K gardée telle quelle) ;
+3. choisis le **disque** (un des dossiers de films des Paramètres) et
+   l'**emplacement** (dossier existant, ou nouveau : `Séries/Ma série`).
+
+Le serveur télécharge, convertit si nécessaire, renomme puis range le fichier ;
+il apparaît alors dans le catalogue. La page peut être fermée entre-temps, et un
+redémarrage du service reprend le travail en cours.
+
+- **Séries** : les épisodes sont nommés `Nom S01E02.mkv` d'après les numéros lus
+  dans le torrent (saison entière acceptée). Ceux déjà présents sont ignorés.
+- **Films** : seule la plus grosse vidéo du torrent est gardée.
+- **Conversion** : mêmes règles que `convert_gui.ps1` (H.264, AAC stéréo). Un
+  fichier déjà conforme n'est pas ré-encodé, et la vidéo est copiée telle quelle
+  si seul l'audio pose problème. Le HDR est converti en SDR.
+- Un fichier existant n'est **jamais écrasé**. Après une conversion réussie, le
+  fichier téléchargé d'origine est supprimé ; le torrent n'est plus partagé.
+
+### VPN sur le serveur (à faire une fois)
+
+Le téléchargement se fait **sur le serveur** : c'est donc lui qui doit être
+connecté au VPN, plus ton PC. Avec un VPN qui fournit une configuration OpenVPN
+(chez CyberGhost, elle se génère depuis l'espace client, en ajoutant une
+configuration manuelle OpenVPN) :
+
+```bash
+sudo apt install openvpn python3-libtorrent
+```
+
+Copie les fichiers fournis (`.ovpn`, certificats, clé) dans
+`/etc/openvpn/client/`, renomme le `.ovpn` en `vpn.conf`. Dans ce fichier, supprime
+les éventuelles lignes `redirect-gateway` et `auth-user-pass`, puis ajoute :
+
+```
+# Identifiant (ligne 1) et mot de passe (ligne 2) de la configuration VPN
+auth-user-pass /etc/openvpn/client/vpn.auth
+# Seuls les torrents passent par le VPN ; le site garde la connexion normale
+pull-filter ignore "redirect-gateway"
+```
+
+```bash
+sudo chmod 600 /etc/openvpn/client/vpn.auth
+```
+
+```bash
+sudo systemctl enable --now openvpn-client@vpn
+```
+
+Puis, dans **Paramètres → Téléchargements**, choisis l'interface VPN (souvent
+`tun0`) et enregistre.
+
+**Si le VPN se coupe** : les connexions torrent sont attachées à cette interface
+par le système (`SO_BINDTODEVICE`), elles ne peuvent pas se rabattre sur la
+connexion normale. Les téléchargements se mettent en pause et reprennent au
+retour du VPN. Tant qu'aucune interface n'est choisie, rien ne se télécharge.
+
+> Limite : avec la ligne `pull-filter` ci-dessus, la **résolution DNS** du nom
+> des trackers passe par le DNS habituel du serveur. Ton fournisseur d'accès peut
+> donc voir ces noms, mais pas les échanges. Remplace-la par
+> `redirect-gateway def1` pour faire passer tout le serveur par le VPN (le site n'est alors plus joignable depuis
+> l'extérieur de chez toi).
+
+### Vitesse de conversion
+
+L'encodage se fait aussi sur le serveur, sans la carte graphique de ton PC. En
+mode **CPU**, un film HEVC ou 4K peut demander de nombreuses heures sur une petite
+machine. Si le serveur a un encodeur vidéo, choisis-le dans **Paramètres →
+Téléchargements** ; l'utilisateur du service doit y avoir accès :
+
+```bash
+sudo usermod -aG video,render nas     # « nas » = User du service systemd
+```
+
+Le plus rapide reste de choisir un torrent déjà en **H.264 1080p** : il n'y a
+alors au pire que l'audio à convertir. La qualité se règle dans
+`cinelocal/config.py` (`CONVERT_QUALITY`, `CONVERT_CPU_PRESET`).
+
+> **Accès** : CineLocal n'a pas de mot de passe. Toute personne qui peut ouvrir
+> le site peut lancer des téléchargements ; ne l'expose pas tel quel sur Internet.
 
 ---
 

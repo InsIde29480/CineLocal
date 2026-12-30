@@ -37,6 +37,10 @@ def default_settings() -> dict:
         "tracks_cache_dir":       str(_DEFAULT_TRACKS_CACHE_DIR),
         "auto_scan_enabled":          True,
         "auto_scan_interval_minutes": 60,
+        # Interface réseau des torrents : "" = pas encore choisie (téléchargements
+        # bloqués), "*" = toutes (sans VPN), sinon le nom de l'interface VPN.
+        "torrent_interface":          "",
+        "convert_encoder":            "cpu",
     }
 
 

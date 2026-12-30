@@ -98,10 +98,39 @@ def detect_quality(filename: str) -> tuple:
 
 
 def parse_episode(filename: str) -> dict | None:
-    match = re.search(r'[Ss](\d{1,2})[Ee](\d{1,2})', filename)
+    match = re.search(r'[Ss](\d{1,2})[Ee](\d{1,3})', filename)
     if not match:
         return None
     return {"season": int(match.group(1)), "episode": int(match.group(2))}
+
+
+def guess_episode(path: str, default_season: int | None = None) -> tuple | None:
+    """
+    (saison, épisode) d'un fichier téléchargé, avec les écritures courantes :
+    S01E02, S01.E02, 1x02, « Episode 02 », « Titre - 02 ». Quand le nom ne donne
+    que l'épisode, la saison vient d'un dossier « Saison N », de
+    `default_season`, ou vaut 1.
+    """
+    stem = Path(path).stem
+    m = re.search(r'(?<![A-Za-z0-9])S(\d{1,2})[\s._-]*E(\d{1,3})(?!\d)', stem, re.IGNORECASE)
+    m = m or re.search(r'(?<![A-Za-z0-9])(\d{1,2})x(\d{2,3})(?!\d)', stem, re.IGNORECASE)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = re.search(r'(?<![^\W_])(?:E|EP|[EÉ]pisode)[\s._-]*(\d{1,3})(?!\d)', stem, re.IGNORECASE)
+    m = m or re.search(r'[\s_]-[\s_](\d{1,3})(?=[\s_v.\[(]|$)', stem)
+    if not m:
+        return None
+    folder = re.search(r'(?:saison|season)[\s._-]*(\d{1,2})', str(path), re.IGNORECASE)
+    season = int(folder.group(1)) if folder else (default_season or 1)
+    return season, int(m.group(1))
+
+
+def safe_name(name: str) -> str:
+    """Nom de fichier/dossier valide sous Linux ET Windows (WinSCP, partage SMB)."""
+    name = re.sub(r'[\x00-\x1f<>:"/\\|?*]', ' ', str(name or ""))
+    name = re.sub(r'\s+', ' ', name).strip(' .')
+    # 255 octets max par nom : on garde de la marge pour « S01E02.fr.srt ».
+    return name.encode("utf-8")[:200].decode("utf-8", "ignore").strip(' .')
 
 
 def series_title(filename: str) -> str:
