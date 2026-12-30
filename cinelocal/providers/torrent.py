@@ -155,6 +155,7 @@ class Engine:
         self._session = lt.session({
             "listen_interfaces": f"{interface}:{port}" if bound else f"0.0.0.0:{port},[::]:{port}",
             "outgoing_interfaces": interface if bound else "",
+            "dht_bootstrap_nodes": config.TORRENT_DHT_NODES,
             "enable_lsd": False,                 # pas d'annonces sur le réseau local
             "enable_upnp": False,
             "enable_natpmp": False,

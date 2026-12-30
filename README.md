@@ -143,7 +143,8 @@ cinelocal/
 │   ├── convert.ps1          #   conversion en ligne de commande (Windows)
 │   ├── convert.sh           #   conversion en ligne de commande (Linux)
 │   ├── check.ps1            #   vérification du format (Windows)
-│   └── check.sh             #   vérification du format (Linux)
+│   ├── check.sh             #   vérification du format (Linux)
+│   └── diag_torrent.py      #   diagnostic VPN / torrent (Linux)
 └── deploy/
     └── cinelocal.service    # Unité systemd (lancement au démarrage)
 ```
@@ -263,6 +264,14 @@ sudo chmod 600 /etc/openvpn/client/vpn.auth
 
 ```bash
 sudo systemctl enable --now openvpn-client@vpn
+```
+
+Avec ce réglage, Linux doit accepter des réponses qui arrivent par une autre
+interface que la route par défaut (sinon l'interface existe mais rien n'en
+revient) :
+
+```bash
+echo -e "net.ipv4.conf.all.rp_filter=2\nnet.ipv4.conf.default.rp_filter=2" | sudo tee /etc/sysctl.d/99-cinelocal-vpn.conf && sudo sysctl --system
 ```
 
 Puis, dans **Paramètres → Téléchargements**, choisis l'interface VPN (souvent
@@ -491,6 +500,11 @@ Utilisez l'outil intégré : **Paramètres → Outils → Resynchroniser des
 sous-titres décalés** (avance/retarde de X secondes). Pour un décalage qui
 s'aggrave au fil du film, c'est un problème de **framerate** (souvent 23.976 fps
 pour les Blu-ray) : Subtitle Edit permet le changement de framerate et l'OCR.
+
+**Un téléchargement reste sur « Recherche du torrent… · 0 pair(s) »**
+Lance le diagnostic sur le serveur, avec l'utilisateur du service. Il teste le
+VPN, l'annuaire DHT et les trackers, puis donne la cause probable :
+`python3 tools/diag_torrent.py`
 
 **Image saccadée / muette sur le Chromecast**
 Le fichier est probablement HEVC, 4K, 10-bit ou en HE-AAC/5.1 → convertissez-le en

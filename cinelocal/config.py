@@ -73,6 +73,11 @@ SUBS_TIMEOUT_EXTERNAL = 180   # 3 min sans aucune avancée : conversion .srt -> 
 # le rend invisible pour le scan de la bibliothèque.
 DOWNLOADS_DIRNAME = ".cinelocal_downloads"
 TORRENT_PORT      = 6881
+# Points d'entrée de l'annuaire décentralisé (DHT), indispensable aux liens magnet
+# sans tracker. libtorrent n'en a qu'un par défaut : s'il ne répond pas, un tel
+# lien reste bloqué sur « Recherche du torrent ».
+TORRENT_DHT_NODES = ("dht.libtorrent.org:25401,router.bittorrent.com:6881,"
+                     "dht.transmissionbt.com:6881,router.utorrent.com:6881")
 TORRENT_MAX_ACTIVE = 3        # téléchargements simultanés, les suivants attendent
 
 # Formats acceptés EN ENTRÉE (convertis ou remuxés en .mkv si besoin).
