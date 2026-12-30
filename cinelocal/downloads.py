@@ -50,6 +50,7 @@ _trash = []                     # dossiers de travail à supprimer (persisté)
 _procs = {}                     # id -> processus ffmpeg en cours
 _todo  = queue.Queue()          # ids à convertir / ranger
 _wake  = threading.Event()
+_engine_problem = None          # moteur démarré mais incapable d'utiliser l'interface
 
 
 class DownloadError(Exception):
@@ -133,7 +134,7 @@ def list_jobs() -> dict:
                    "files_done": sum(f["done"] for f in j["files"])}
                 | _live.get(j["id"], {})
                 for j in sorted(_jobs.values(), key=lambda j: j["added_at"], reverse=True)]
-    return {"problem": network_problem(), "jobs": jobs}
+    return {"problem": network_problem() or _engine_problem, "jobs": jobs}
 
 
 def destinations() -> list:
@@ -319,6 +320,7 @@ class _TorrentLoop:
         self.engine = None
         self.flushing = {}          # id -> heure de la demande d'écriture disque
         self.last_resume = 0.0
+        self.last_listening = 0.0
 
     def run(self):
         while True:
@@ -344,6 +346,8 @@ class _TorrentLoop:
             self.flushing.clear()
         if usable and self.engine is None:
             self.engine = torrent.Engine(SETTINGS["torrent_interface"])
+            self.last_listening = time.time()
+        self._check_listening()
 
         with _lock:
             if self.engine is None:
@@ -368,6 +372,23 @@ class _TorrentLoop:
                 except (DownloadError, RuntimeError, OSError) as e:
                     self._drop(job_id)
                     _fail(job_id, str(e))
+
+    def _check_listening(self):
+        """
+        libtorrent < 2.1.2 peut ne pas voir l'interface alors qu'elle
+        existe (liste tronquée sur les noyaux à pages de 16 Kio, ex. Raspberry
+        Pi 5) : sans ce contrôle, la recherche tournerait sans fin.
+        """
+        global _engine_problem
+        if self.engine is None or self.engine.listening():
+            self.last_listening = time.time()
+            _engine_problem = None
+        elif time.time() - self.last_listening > 10 and not _engine_problem:
+            _engine_problem = (
+                f"Le moteur torrent (libtorrent {torrent.lt.__version__}) n'arrive pas à utiliser "
+                f"l'interface « {self.engine.interface} ». Installe libtorrent 2.1.2 ou plus récent "
+                "(voir le README, « Dépannage »).")
+            log.error(_engine_problem)
 
     def _drop(self, job_id: str):
         self.flushing.pop(job_id, None)

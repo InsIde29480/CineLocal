@@ -68,7 +68,6 @@ Dépendances Python — deux possibilités :
 ```bash
 # Option A (recommandée sur Raspberry Pi OS) : paquets Debian
 sudo apt install python3-flask python3-requests python3-waitress
-sudo apt install python3-libtorrent      # optionnel : bouton « Ajouter »
 
 # Option B : environnement virtuel
 python3 -m venv .venv
@@ -79,6 +78,10 @@ python3 -m venv .venv
 > `error: externally-managed-environment` (PEP 668) : le Python système est
 > géré par apt. Utilise l'une des deux options ci-dessus — n'utilise pas
 > `--break-system-packages`.
+>
+> Le bouton **＋ Ajouter** demande en plus **libtorrent 2.1.2 ou plus récent** ;
+> la version d'apt est trop ancienne : voir
+> [Installer le moteur torrent](#installer-le-moteur-torrent-à-faire-une-fois).
 >
 > Avec l'option B, lance le serveur avec `.venv/bin/python server.py` (et
 > pointe `ExecStart` du service systemd vers ce même python).
@@ -143,9 +146,11 @@ cinelocal/
 │   ├── convert.ps1          #   conversion en ligne de commande (Windows)
 │   ├── convert.sh           #   conversion en ligne de commande (Linux)
 │   ├── check.ps1            #   vérification du format (Windows)
-│   └── check.sh             #   vérification du format (Linux)
+│   ├── check.sh             #   vérification du format (Linux)
+│   └── diag_torrent.py      #   diagnostic VPN / torrent (Linux)
 └── deploy/
-    └── cinelocal.service    # Unité systemd (lancement au démarrage)
+    ├── cinelocal.service    # Unité systemd (lancement au démarrage)
+    └── vpn-route.sh         # Routage du VPN réservé aux torrents (OpenVPN)
 ```
 
 > Fichiers générés au premier lancement (à côté du dossier de films ou dans le
@@ -235,15 +240,34 @@ redémarrage du service reprend le travail en cours.
 - Un fichier existant n'est **jamais écrasé**. Après une conversion réussie, le
   fichier téléchargé d'origine est supprimé ; le torrent n'est plus partagé.
 
+### Installer le moteur torrent (à faire une fois)
+
+Avec un service systemd installé comme indiqué plus bas, crée un environnement
+Python qui reprend les paquets apt et y ajoute libtorrent :
+
+```bash
+sudo apt install python3-venv
+```
+
+```bash
+D=$(systemctl show -p WorkingDirectory --value cinelocal); cd "${D:?service cinelocal introuvable}" && python3 -m venv --system-site-packages .venv && .venv/bin/pip install "libtorrent>=2.1.2"
+```
+
+Puis fais utiliser cet environnement par le service (toujours dans ce dossier) :
+
+```bash
+ls server.py && sudo mkdir -p /etc/systemd/system/cinelocal.service.d && printf '[Service]\nExecStart=\nExecStart=%s/.venv/bin/python %s/server.py\n' "$PWD" "$PWD" | sudo tee /etc/systemd/system/cinelocal.service.d/venv.conf && sudo systemctl daemon-reload && sudo systemctl restart cinelocal
+```
+
 ### VPN sur le serveur (à faire une fois)
 
 Le téléchargement se fait **sur le serveur** : c'est donc lui qui doit être
-connecté au VPN, plus ton PC. Avec un VPN qui fournit une configuration OpenVPN
+connecté au VPN, et non ton PC. Avec un VPN qui fournit une configuration OpenVPN
 (chez CyberGhost, elle se génère depuis l'espace client, en ajoutant une
 configuration manuelle OpenVPN) :
 
 ```bash
-sudo apt install openvpn python3-libtorrent
+sudo apt install openvpn
 ```
 
 Copie les fichiers fournis (`.ovpn`, certificats, clé) dans
@@ -255,7 +279,17 @@ les éventuelles lignes `redirect-gateway` et `auth-user-pass`, puis ajoute :
 auth-user-pass /etc/openvpn/client/vpn.auth
 # Seuls les torrents passent par le VPN ; le site garde la connexion normale
 pull-filter ignore "redirect-gateway"
+# Les réponses automatiques de Linux passent aussi par le VPN
+script-security 2
+up /etc/openvpn/client/vpn-route.sh
 ```
+
+```bash
+sudo install -m 755 deploy/vpn-route.sh /etc/openvpn/client/vpn-route.sh
+```
+
+> Ne saute pas `vpn-route.sh` : sans lui, Linux répond par ta box aux pairs qui
+> écrivent encore à un port torrent fermé, ce qui leur révèle ton adresse IP.
 
 ```bash
 sudo chmod 600 /etc/openvpn/client/vpn.auth
@@ -263,6 +297,14 @@ sudo chmod 600 /etc/openvpn/client/vpn.auth
 
 ```bash
 sudo systemctl enable --now openvpn-client@vpn
+```
+
+Avec ce réglage, Linux doit accepter des réponses qui arrivent par une autre
+interface que la route par défaut (sinon l'interface existe mais rien n'en
+revient) :
+
+```bash
+echo -e "net.ipv4.conf.all.rp_filter=2\nnet.ipv4.conf.default.rp_filter=2" | sudo tee /etc/sysctl.d/99-cinelocal-vpn.conf && sudo sysctl --system
 ```
 
 Puis, dans **Paramètres → Téléchargements**, choisis l'interface VPN (souvent
@@ -491,6 +533,16 @@ Utilisez l'outil intégré : **Paramètres → Outils → Resynchroniser des
 sous-titres décalés** (avance/retarde de X secondes). Pour un décalage qui
 s'aggrave au fil du film, c'est un problème de **framerate** (souvent 23.976 fps
 pour les Blu-ray) : Subtitle Edit permet le changement de framerate et l'OCR.
+
+**Un téléchargement reste sur « Recherche du torrent… · 0 pair(s) »**
+Lance le diagnostic sur le serveur, avec l'utilisateur du service. Il teste le
+VPN, l'annuaire DHT et les trackers, puis donne la cause probable :
+`.venv/bin/python tools/diag_torrent.py 'magnet:?xt=…'`
+
+**« Le moteur torrent n'arrive pas à utiliser l'interface »**
+Les versions de libtorrent antérieures à 2.1.2, dont celle de Raspberry Pi OS,
+peuvent ne pas voir l'interface du VPN (surtout sur Raspberry Pi 5). Suis
+[Installer le moteur torrent](#installer-le-moteur-torrent-à-faire-une-fois).
 
 **Image saccadée / muette sur le Chromecast**
 Le fichier est probablement HEVC, 4K, 10-bit ou en HE-AAC/5.1 → convertissez-le en

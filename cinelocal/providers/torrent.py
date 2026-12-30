@@ -155,6 +155,7 @@ class Engine:
         self._session = lt.session({
             "listen_interfaces": f"{interface}:{port}" if bound else f"0.0.0.0:{port},[::]:{port}",
             "outgoing_interfaces": interface if bound else "",
+            "dht_bootstrap_nodes": config.TORRENT_DHT_NODES,
             "enable_lsd": False,                 # pas d'annonces sur le réseau local
             "enable_upnp": False,
             "enable_natpmp": False,
@@ -164,6 +165,10 @@ class Engine:
             "alert_mask": cat.error_notification | cat.storage_notification | cat.status_notification,
         })
         self._handles = {}
+
+    def listening(self) -> bool:
+        """Faux si libtorrent n'a pu ouvrir aucun port sur l'interface."""
+        return self._session.is_listening()
 
     def ids(self) -> list:
         return list(self._handles)
