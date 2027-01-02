@@ -88,6 +88,11 @@ SEARCH_TIMEOUT     = 60       # secondes laissées à chaque greffon
 VIDEO_INPUT_EXTS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".wmv", ".flv",
                     ".webm", ".ts", ".m2ts", ".mpg", ".mpeg"}
 
+# Envoi de vidéos depuis le navigateur : le fichier arrive par morceaux, ce qui
+# permet de reprendre après une coupure. Taille maximale d'un morceau :
+UPLOAD_CHUNK_MAX = 16 * 1024 * 1024
+SUBTITLE_MAX     = 10 * 1024 * 1024
+
 # Qualité de conversion (équivalent des réglages de tools/convert_gui.ps1).
 # Un NAS est bien plus lent qu'un PC avec GPU : preset rapide par défaut.
 CONVERT_QUALITY    = 20            # CRF / CQ / QP, plus bas = meilleur

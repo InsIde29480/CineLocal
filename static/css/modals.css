@@ -169,13 +169,13 @@
 .episode-play:hover { filter: brightness(1.15); }
 
 /* ─── Enveloppe commune : modales sous-titres, paramètres, téléchargements…  */
-#subs-modal, #settings-modal, #subsync-modal, #downloads-modal {
+#subs-modal, #settings-modal, #subsync-modal, #downloads-modal, #manage-modal {
   position: fixed; inset: 0; z-index: 320;
   background: rgba(0,0,0,0.88);
   display: flex; align-items: center; justify-content: center;
   opacity: 0; pointer-events: none; transition: opacity .3s; padding: 2rem;
 }
-#subs-modal.open, #settings-modal.open, #subsync-modal.open, #downloads-modal.open { opacity: 1; pointer-events: all; }
+#subs-modal.open, #settings-modal.open, #subsync-modal.open, #downloads-modal.open, #manage-modal.open { opacity: 1; pointer-events: all; }
 .subs-container {
   background: var(--bg2); border: 1px solid var(--border);
   border-radius: 6px; width: min(95vw, 620px);
@@ -185,7 +185,8 @@
 #subs-modal.open .subs-container,
 #settings-modal.open .subs-container,
 #subsync-modal.open .subs-container,
-#downloads-modal.open .subs-container { transform: scale(1); }
+#downloads-modal.open .subs-container,
+#manage-modal.open .subs-container { transform: scale(1); }
 
 /* ─── Resynchro des sous-titres ──────────────────────────────────────── */
 .sync-list {
@@ -407,6 +408,30 @@
 }
 .dl-row.error .dl-detail { color: #ff8080; }
 .dl-row.done .dl-detail { color: var(--gold); }
+
+/* ─── Envoi depuis l'appareil, fenêtre « Gérer » ──────────────────────── */
+.up-drop {
+  display: block; cursor: pointer; text-align: center; padding: 1.4rem 1rem;
+  border: 1px dashed rgba(201,168,76,0.5); border-radius: 4px; background: var(--surface);
+  font-family: 'DM Mono', monospace; font-size: 0.75rem; color: var(--text); overflow-wrap: anywhere;
+}
+.up-drop:hover, .up-drop:focus-within { border-color: var(--gold); color: var(--gold); }
+.up-drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.mg-del {
+  background: none; border: 1px solid rgba(229,48,48,0.5); border-radius: 3px; color: #ff8080;
+  font-family: 'DM Mono', monospace; font-size: 0.68rem; padding: 0.5rem 0.8rem; cursor: pointer; flex-shrink: 0;
+}
+.mg-del:hover { background: rgba(229,48,48,0.15); }
+.mg-sub {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.6rem;
+  margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border);
+  font-size: 0.95rem; overflow-wrap: anywhere;
+}
+.mg-sub span { min-width: 0; }
+.mg-sub small { font-family: 'DM Mono', monospace; font-size: 0.62rem; color: var(--muted); }
+.mg-season { margin-top: 0.9rem; }
+#manage-modal .set-hint { margin-top: 0.6rem; }
+#dlUpload .set-hint { margin: 0.5rem 0 1rem; }
 
 /* ─── Recherche de torrents ──────────────────────────────────────────── */
 #downloads-modal .subs-container { width: min(95vw, 760px); }

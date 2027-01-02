@@ -31,9 +31,11 @@ et Deux modes de lecture : navigateur, Chromecast.
   (décalage ± en secondes, films et épisodes)
 - **Analyse automatique périodique** : détecte les nouveaux films, extrait les
   sous-titres et télécharge le français manquant, à intervalle réglable
-- **Ajout de films et séries depuis le site** : colle un lien torrent, choisis
-  le nom, le disque et le dossier ; le serveur télécharge (à travers le VPN),
-  convertit si besoin, renomme et range
+- **Ajout de films et séries depuis le site** : torrent (à travers le VPN) ou
+  fichier envoyé depuis ton appareil ; choisis le nom, le disque et le dossier,
+  le serveur convertit si besoin, renomme et range
+- **Gestion des fichiers** : suppression de films, d'épisodes ou de saisons,
+  ajout et suppression de sous-titres `.srt`, sans WinSCP
 - **Onglet Paramètres** : toute la configuration (clés API, dossiers, langues,
   analyse auto) se règle **depuis le site**, sans éditer les fichiers
 - **Plusieurs dossiers de films** (multi-disques) scannés ensemble
@@ -130,7 +132,8 @@ cinelocal/
 │   ├── parsing.py           #   analyse des noms de fichiers + ids stables
 │   ├── library.py           #   scan de la bibliothèque (films/séries/qualités)
 │   ├── scanner.py           #   extraction en masse + analyse auto périodique
-│   ├── downloads.py         #   téléchargements : torrent → conversion → rangement
+│   ├── downloads.py         #   ajouts : torrent ou envoi → conversion → rangement
+│   ├── manage.py            #   suppression de vidéos, ajout/retrait de sous-titres
 │   ├── search.py            #   recherche de torrents (greffons qBittorrent)
 │   ├── media/               #   ffprobe.py, subtitles.py, streaming.py, convert.py
 │   ├── providers/           #   tmdb.py, opensubtitles.py, torrent.py
@@ -141,7 +144,7 @@ cinelocal/
 │   │                        #   player, modals, responsive)
 │   └── js/                  #   logique front par fonctionnalité (utils, catalogue,
 │                            #   cast, options, player, details, subtitles, settings,
-│                            #   downloads, torrent-search, main)
+│                            #   downloads, torrent-search, upload, manage, main)
 ├── tools/                   # Outils de conversion (hors serveur)
 │   ├── convert_gui.ps1      #   IHM de conversion (Windows) — GPU/CPU, qualité, résolution
 │   ├── convert.ps1          #   conversion en ligne de commande (Windows)
@@ -221,8 +224,11 @@ Tout est enregistré côté serveur et rechargé au démarrage.
 
 Le bouton **＋ Ajouter** remplace le circuit « PC → conversion → WinSCP » :
 
-1. choisis **Film** ou **Série**, puis **recherche** un torrent (voir plus bas)
-   ou colle un **lien** (`magnet:` ou adresse d'un `.torrent`) ;
+1. choisis **Film** ou **Série**, puis la source :
+   - **Torrent** : **recherche** (voir plus bas) ou colle un **lien** (`magnet:`
+     ou adresse d'un `.torrent`) ;
+   - **Depuis cet appareil** : choisis le fichier, ou dépose-le dans la zone
+     (plusieurs épisodes à la fois pour une série). Le VPN n'est pas utilisé ;
 2. donne le **nom final** — pour un film, avec l'année : `Mon film (2010)` ;
 3. choisis la **version à garder** : 1080p, 4K, ou les deux ;
 4. choisis le **disque** (un des dossiers de films des Paramètres) et
@@ -248,6 +254,10 @@ redémarrage du service reprend le travail en cours.
   limite ; les conversions se font une par une.
 - Un fichier existant n'est **jamais écrasé**. Après une conversion réussie, le
   fichier téléchargé d'origine est supprimé ; le torrent n'est plus partagé.
+
+- **Envoi depuis un appareil** : garde la page ouverte jusqu'à la fin de l'envoi.
+  Après une coupure, rouvre **＋ Ajouter**, clique sur ▶ et rechoisis le même
+  fichier : l'envoi reprend où il en était.
 
 ### Recherche intégrée (greffons de qBittorrent)
 
@@ -276,6 +286,23 @@ site ne répond plus, remplace son greffon par une version à jour.
 > Un greffon est un programme qui s'exécute sur ton serveur : n'installe que ceux
 > dont tu connais la provenance. Ne télécharge que ce que tu as le droit de
 > télécharger.
+
+### Gérer les fichiers et les sous-titres
+
+Le bouton **🗂 Gérer** est sur la fiche de chaque film, à côté de chaque épisode
+et sous la liste des épisodes (pour toute la saison). Il permet de :
+
+- **supprimer** une version (4K ou 1080p), un épisode, une saison ou une série.
+  C'est **définitif**, il n'y a pas de corbeille. Les sous-titres externes sont
+  supprimés avec la vidéo, sauf s'il reste une autre version : elle en hérite ;
+- **ajouter des sous-titres** `.srt` ou `.vtt`, quel que soit leur nom : ils sont
+  renommés d'après la vidéo et jamais écrasés. Pour une saison, choisis tous les
+  fichiers d'un coup : ils sont associés par numéro d'épisode ;
+- **supprimer un sous-titre** externe. L'analyse automatique n'en cherchera plus
+  pour ce film ; le bouton 🔎 de la fiche reste disponible.
+
+> Le site n'a pas de mot de passe : toute personne qui y accède peut aussi
+> supprimer des fichiers. Ne l'expose pas sur Internet.
 
 ### Installer le moteur torrent (à faire une fois)
 

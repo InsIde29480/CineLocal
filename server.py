@@ -13,7 +13,8 @@ métier vit dans les modules du package :
     cinelocal/parsing.py        analyse des noms de fichiers + ids stables
     cinelocal/library.py        scan de la bibliothèque (films/séries/qualités)
     cinelocal/scanner.py        extraction en masse + analyse auto périodique
-    cinelocal/downloads.py      téléchargements : torrent → conversion → rangement
+    cinelocal/downloads.py      ajouts : torrent ou envoi → conversion → rangement
+    cinelocal/manage.py         suppression de vidéos, ajout/retrait de sous-titres
     cinelocal/search.py         recherche de torrents (greffons qBittorrent)
     cinelocal/media/            ffprobe, sous-titres, streaming, conversion
     cinelocal/providers/        clients TMDB et OpenSubtitles, moteur torrent
@@ -58,4 +59,7 @@ if __name__ == "__main__":
     # Téléchargements (reprend ceux interrompus par un redémarrage).
     downloads.start()
 
-    serve(app, host=config.HOST, port=config.PORT, threads=8)
+    # inbuf_overflow : un morceau de vidéo envoyé tient en mémoire, sans passer
+    # par un fichier temporaire (donc par la carte SD du Raspberry Pi).
+    serve(app, host=config.HOST, port=config.PORT, threads=8,
+          inbuf_overflow=config.UPLOAD_CHUNK_MAX + 65536, recv_bytes=65536)

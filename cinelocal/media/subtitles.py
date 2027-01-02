@@ -10,6 +10,7 @@ Extraction et gestion des sous-titres.
 - Resynchronisation : décalage des timecodes d'un VTT/SRT.
 """
 
+import glob
 import json
 import logging
 import shutil
@@ -17,6 +18,7 @@ import subprocess
 import threading
 import time
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 from .. import config, state
@@ -27,6 +29,9 @@ log = logging.getLogger(__name__)
 
 # Un verrou par film : évite deux extractions concurrentes du même fichier.
 _extraction_locks = {}
+
+# Témoin, dans le cache d'un film : ne pas chercher de sous-titre automatiquement.
+_NO_AUTO = "no_auto_download"
 
 
 def _safe_remove(path: Path):
@@ -171,12 +176,24 @@ def _run_ffmpeg_subs(cmd: list, vtt_path: Path, idle_timeout: int, label: str):
 # de l'UTF-8, les accents deviennent illisibles (« Ã© », « � »). On détecte donc
 # l'encodage réel et on normalise tout en UTF-8 avant de produire le VTT.
 
-def decode_subtitle_bytes(raw: bytes) -> str:
+_WESTERN = {"fr", "en", "es", "de", "it"}      # langues écrites en Windows-1252
+
+
+def decode_subtitle_bytes(raw: bytes, lang: str = "") -> str:
     """Décode des octets de sous-titre en texte, en devinant l'encodage."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace")
     # 1) UTF-8 (avec ou sans BOM) en priorité
     for enc in ("utf-8-sig", "utf-8"):
         try:
             return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    # Langue connue : plus sûr que la détection, qui confond les encodages
+    # voisins (« préfère rêver » lu « préfčre rźver »).
+    if norm_lang(lang) in _WESTERN:
+        try:
+            return raw.decode("cp1252")
         except UnicodeDecodeError:
             pass
     # 2) Détection automatique (charset_normalizer est fourni avec requests)
@@ -210,7 +227,7 @@ def _external_sub_to_vtt(src: Path, vtt_path: Path):
     """
     ext = src.suffix.lower()
     try:
-        text = decode_subtitle_bytes(src.read_bytes())
+        text = decode_subtitle_bytes(src.read_bytes(), src.stem.split(".")[-1])
     except Exception as e:
         return False, f"lecture impossible : {e}"
 
@@ -243,6 +260,128 @@ def _external_sub_to_vtt(src: Path, vtt_path: Path):
     return ok, reason
 
 
+# ─── SOUS-TITRES EXTERNES (fichiers à côté de la vidéo) ──────────────────────
+
+class SubtitleError(Exception):
+    """Demande refusée, avec un message affichable dans l'interface."""
+
+
+def external_files(video_path) -> list:
+    """Fichiers « Film.fr.srt », « Film.srt », « Film.vtt »… d'une vidéo."""
+    video = Path(video_path)
+    found = []
+    for ext in (".srt", ".vtt"):
+        # escape : « Film [1080p] » contient des caractères spéciaux pour glob.
+        found += sorted(video.parent.glob(f"{glob.escape(video.stem)}.*{ext}"))
+        found += [f for f in [video.parent / f"{video.stem}{ext}"] if f.exists()]
+    return found
+
+
+def external_lang(sub_file: Path, video_path) -> tuple:
+    """(langue, libellé) d'après le nom : « Film.fr.srt », « Film.2.fr.srt »."""
+    parts = sub_file.name[len(Path(video_path).stem):-len(sub_file.suffix)].split(".")[1:]
+    if not parts:
+        return "und", "Sous-titres (externe)"
+    lang = parts[-1].lower()
+    if len(lang) > 3 or not lang.isalpha():
+        lang = "und"
+    number = f" {parts[-2]}" if len(parts) > 1 and parts[-2].isdigit() else ""
+    return lang, f"{lang_label(lang)}{number} (externe)"
+
+
+def _external_track(movie: dict, sub_file: Path, idx: int) -> tuple:
+    """Convertit un fichier externe dans le cache. Renvoie (piste ou None, raison)."""
+    movie_id = movie["id"]
+    ok, reason = _external_sub_to_vtt(sub_file, state.TRACKS_CACHE_DIR / movie_id / f"subs_{idx}.vtt")
+    if not ok:
+        return None, reason
+    lang, label = external_lang(sub_file, movie["path"])
+    return {"index": idx, "language": lang, "label": label,
+            "url": f"/track/subs/{movie_id}/{idx}", "source": str(sub_file)}, None
+
+
+@contextmanager
+def _exclusive(movie_id: str):
+    """Attend la fin d'une extraction en cours sur ce film, mais pas indéfiniment."""
+    lock = _extraction_locks.setdefault(movie_id, threading.Lock())
+    if not lock.acquire(timeout=15):
+        raise SubtitleError("Ce film est en cours d'analyse : réessaie dans quelques minutes")
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def _save_meta(movie_id: str, meta: dict):
+    (state.TRACKS_CACHE_DIR / movie_id / "tracks.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def add_external(movie: dict, raw: bytes, ext: str, lang: str) -> Path:
+    """
+    Enregistre un sous-titre à côté de la vidéo, en UTF-8 et sans rien écraser.
+    Si le film est déjà analysé, la piste est ajoutée au cache : relire toute la
+    vidéo (plusieurs minutes pour une 4K) serait inutile.
+    """
+    text = decode_subtitle_bytes(raw, lang).replace("\r\n", "\n")
+    if ext not in (".srt", ".vtt") or "-->" not in text or not _TS_RE.search(text):
+        raise SubtitleError("Ce fichier n'est pas un sous-titre .srt ou .vtt valide")
+    video = Path(movie["path"])
+    if not video.is_file():
+        raise SubtitleError("Vidéo introuvable : disque absent ou fichier déplacé")
+    suffix = f".{lang}" if lang else ""
+    with _exclusive(movie["id"]):
+        dest, n = video.parent / f"{video.stem}{suffix}{ext}", 2
+        while dest.exists():
+            dest, n = video.parent / f"{video.stem}.{n}{suffix}{ext}", n + 1
+        try:
+            dest.write_text(text, encoding="utf-8")
+            meta = read_cached_meta(movie["id"])
+            if meta and meta.get("extraction_complete"):
+                idx = max([999] + [t["index"] for t in meta["subtitle_tracks"]]) + 1
+                track, reason = _external_track(movie, dest, idx)
+                if not track:
+                    raise SubtitleError(f"Sous-titre illisible : {reason}")
+                meta["subtitle_tracks"].append(track)
+                _save_meta(movie["id"], meta)
+        except OSError as e:
+            _safe_remove(dest)
+            raise SubtitleError(f"Écriture impossible : {e}")
+        except SubtitleError:
+            _safe_remove(dest)
+            raise
+    log.info("Sous-titre ajouté : %s", dest.name)
+    return dest
+
+
+def remove_external(movie: dict, name: str):
+    """Supprime un fichier de sous-titre externe, et sa piste en cache."""
+    sub_file = next((f for f in external_files(movie["path"]) if f.name == name), None)
+    if sub_file is None:
+        raise SubtitleError("Sous-titre introuvable")
+    with _exclusive(movie["id"]):
+        try:
+            sub_file.unlink(missing_ok=True)
+            meta = read_cached_meta(movie["id"])
+            if meta:
+                gone = [t for t in meta["subtitle_tracks"] if t.get("source") == str(sub_file)]
+                for t in gone:
+                    _safe_remove(state.TRACKS_CACHE_DIR / movie["id"] / f"subs_{t['index']}.vtt")
+                meta["subtitle_tracks"] = [t for t in meta["subtitle_tracks"] if t not in gone]
+                _save_meta(movie["id"], meta)
+                # Sinon l'analyse automatique retéléchargerait le même aussitôt.
+                (state.TRACKS_CACHE_DIR / movie["id"] / _NO_AUTO).touch()
+        except OSError as e:
+            raise SubtitleError(f"Suppression impossible : {e}")
+    log.info("Sous-titre supprimé : %s", sub_file.name)
+
+
+def auto_download_refused(movie: dict) -> bool:
+    """Vrai si un sous-titre a été supprimé à la main sur une version de ce film."""
+    return any((state.TRACKS_CACHE_DIR / sid / _NO_AUTO).exists()
+               for sid in movie.get("sibling_ids") or [movie["id"]])
+
+
 # ─── EXTRACTION DES PISTES D'UN FILM ─────────────────────────────────────────
 
 def extract_tracks(movie: dict, force: bool = False) -> dict:
@@ -260,10 +399,7 @@ def extract_tracks(movie: dict, force: bool = False) -> dict:
     cache_dir = state.TRACKS_CACHE_DIR / movie_id
     metadata_file = cache_dir / "tracks.json"
 
-    if movie_id not in _extraction_locks:
-        _extraction_locks[movie_id] = threading.Lock()
-
-    with _extraction_locks[movie_id]:
+    with _extraction_locks.setdefault(movie_id, threading.Lock()):
         if force:
             # Reprise forcée : on repart d'un dossier vierge, sans consulter le
             # moindre cache. Suppression puis ré-extraction intégrale.
@@ -279,7 +415,7 @@ def extract_tracks(movie: dict, force: bool = False) -> dict:
 
             srt_changed = False
             for ext in ('.srt', '.vtt'):
-                for sub_file in movie_dir.glob(f"{movie_stem}*{ext}"):
+                for sub_file in movie_dir.glob(f"{glob.escape(movie_stem)}*{ext}"):
                     if sub_file.stat().st_mtime > cache_mtime:
                         srt_changed = True
                         log.info("Nouveau sous-titre détecté : %s", sub_file.name)
@@ -401,60 +537,21 @@ def extract_tracks(movie: dict, force: bool = False) -> dict:
                     failures.append(f"Piste {lang_label(t['lang'])} ({t['codec']}) : {reason or 'sortie vide'}")
 
         # Sous-titres externes
-        movie_dir = Path(filepath).parent
-        movie_stem = Path(filepath).stem
-
-        for ext in ('.srt', '.vtt'):
-            for sub_file in movie_dir.glob(f"{movie_stem}.*{ext}"):
-                parts = sub_file.stem.split('.')
-                lang = parts[-1].lower() if len(parts) > 1 else "und"
-                if len(lang) > 3 or not lang.isalpha():
-                    lang = "und"
-                external_idx = 1000 + subs_idx
-                vtt_path = cache_dir / f"subs_{external_idx}.vtt"
-                try:
-                    ok, reason = _external_sub_to_vtt(sub_file, vtt_path)
-                except Exception as e:
-                    _safe_remove(vtt_path)
-                    ok, reason = False, str(e)
-                    log.warning("Échec sous-titres externes %s : %s", sub_file.name, e)
-                if ok:
-                    subtitle_tracks.append({
-                        "index":    external_idx,
-                        "language": lang,
-                        "label":    f"{lang_label(lang)} (externe)",
-                        "url":      f"/track/subs/{movie_id}/{external_idx}",
-                        "source":   str(sub_file),
-                    })
-                    log.info("Sous-titres externes : %s (%s)", sub_file.name, lang)
-                    subs_idx += 1
-                else:
-                    extraction_complete = False
-                    failures.append(f"Externe {sub_file.name} : {reason}")
-
-            simple_sub = movie_dir / f"{movie_stem}{ext}"
-            if simple_sub.exists():
-                external_idx = 1000 + subs_idx
-                vtt_path = cache_dir / f"subs_{external_idx}.vtt"
-                try:
-                    ok, reason = _external_sub_to_vtt(simple_sub, vtt_path)
-                except Exception as e:
-                    _safe_remove(vtt_path)
-                    ok, reason = False, str(e)
-                    log.warning("Échec sous-titres externes %s : %s", simple_sub.name, e)
-                if ok:
-                    subtitle_tracks.append({
-                        "index":    external_idx,
-                        "language": "und",
-                        "label":    "Sous-titres (externe)",
-                        "url":      f"/track/subs/{movie_id}/{external_idx}",
-                        "source":   str(simple_sub),
-                    })
-                    log.info("Sous-titres externes : %s", simple_sub.name)
-                    subs_idx += 1
-                else:
-                    extraction_complete = False
-                    failures.append(f"Externe {simple_sub.name} : {reason}")
+        for sub_file in external_files(filepath):
+            external_idx = 1000 + subs_idx
+            try:
+                track, reason = _external_track(movie, sub_file, external_idx)
+            except Exception as e:
+                _safe_remove(cache_dir / f"subs_{external_idx}.vtt")
+                track, reason = None, str(e)
+                log.warning("Échec sous-titres externes %s : %s", sub_file.name, e)
+            if track:
+                subtitle_tracks.append(track)
+                log.info("Sous-titres externes : %s (%s)", sub_file.name, track["language"])
+                subs_idx += 1
+            else:
+                extraction_complete = False
+                failures.append(f"Externe {sub_file.name} : {reason}")
 
         try:
             duration = float(data.get("format", {}).get("duration"))
@@ -633,7 +730,7 @@ def shift_subtitle_file(path: Path, offset_sec: float) -> int:
     Renvoie le nombre de timecodes décalés, ou -1 en cas d'erreur.
     """
     try:
-        text = decode_subtitle_bytes(path.read_bytes())
+        text = decode_subtitle_bytes(path.read_bytes(), path.stem.split(".")[-1])
         shifted, n = _TS_RE.subn(lambda m: _shift_ts(m, offset_sec), text)
         if n > 0:
             path.write_text(shifted, encoding="utf-8")

@@ -228,6 +228,15 @@ def hls_dir(movie_id: str, variant: str) -> Path:
     return state.TRACKS_CACHE_DIR / movie_id / f"hls_{variant}"
 
 
+def stop_movie(movie_id: str):
+    """Arrête les transcodages d'un film supprimé."""
+    with _hls_lock:
+        for key in [k for k in _hls_procs if k.startswith(f"{movie_id}:")]:
+            proc = _hls_procs.pop(key)
+            if proc.poll() is None:
+                proc.kill()
+
+
 def _hls_finished(playlist: Path) -> bool:
     try:
         return playlist.exists() and "#EXT-X-ENDLIST" in playlist.read_text(errors="ignore")

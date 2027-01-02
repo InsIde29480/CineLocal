@@ -62,6 +62,7 @@ function openMovieDetails(id) {
   // Boutons : Lire (la version choisie) + Chromecast (avec la version choisie)
   var btns = '<button class="btn-fiche primary" onclick="fichePlay()">▶ Lire</button>';
   btns += '<button class="btn-fiche ghost" onclick="ficheCast()">📺 Chromecast</button>';
+  btns += '<button class="btn-fiche ghost" onclick="manageMovie()">🗂 Gérer</button>';
   document.getElementById('ficheButtons').innerHTML = btns;
 
   // Sous-titres de la version sélectionnée (rechargés si on change de version).
@@ -359,6 +360,7 @@ function renderEpisodes() {
       + (watched ? ' · <span class="ep-seen">✓ vu</span>' : '') + '</div>'
       + '</div>'
       + '<button class="episode-play" onclick="event.stopPropagation();playEpisode(\'' + ep.id + '\')">' + btnLabel + '</button>'
+      + '<button class="dl-btn" title="Gérer les fichiers et sous-titres" onclick="event.stopPropagation();manageEpisode(\'' + ep.id + '\')">🗂</button>'
       + '</div>';
   }).join('');
 }
