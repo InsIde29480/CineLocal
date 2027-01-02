@@ -14,12 +14,12 @@
 
   <!-- Feuilles de style par fonctionnalité (base.css d'abord : variables,
        responsive.css en dernier : surcharges mobile). ?v=N = cache-busting. -->
-  <link rel="stylesheet" href="/static/css/base.css?v=17" />
-  <link rel="stylesheet" href="/static/css/nav.css?v=17" />
-  <link rel="stylesheet" href="/static/css/catalogue.css?v=17" />
-  <link rel="stylesheet" href="/static/css/player.css?v=17" />
-  <link rel="stylesheet" href="/static/css/modals.css?v=17" />
-  <link rel="stylesheet" href="/static/css/responsive.css?v=17" />
+  <link rel="stylesheet" href="/static/css/base.css?v=18" />
+  <link rel="stylesheet" href="/static/css/nav.css?v=18" />
+  <link rel="stylesheet" href="/static/css/catalogue.css?v=18" />
+  <link rel="stylesheet" href="/static/css/player.css?v=18" />
+  <link rel="stylesheet" href="/static/css/modals.css?v=18" />
+  <link rel="stylesheet" href="/static/css/responsive.css?v=18" />
 </head>
 
 <body>
@@ -132,6 +132,7 @@
         <div class="fiche-overview" id="seriesModalOverview"></div>
         <div class="fiche-versions" id="seasonTabs"></div>
         <div class="episodes-list" id="episodesList"></div>
+        <button class="sub-chip mg-season" onclick="manageSeason()">🗂 Gérer la saison</button>
       </div>
     </div>
   </div>
@@ -200,7 +201,7 @@
       <div class="subs-header">
         <div>
           <div class="subs-title">＋ Ajouter un film ou une série</div>
-          <div class="subs-sub">Téléchargé, converti et rangé par le serveur</div>
+          <div class="subs-sub">Téléchargé ou envoyé, puis converti et rangé par le serveur</div>
         </div>
         <button class="icon-btn" onclick="closeDownloadsModal()">
           <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -217,6 +218,18 @@
             <button class="sync-dir-btn active" id="dlKindMovie"  onclick="setDownloadKind('movie')">🎬 Film</button>
             <button class="sync-dir-btn"        id="dlKindSeries" onclick="setDownloadKind('series')">📺 Série</button>
           </div>
+          <div class="sync-dir">
+            <button class="sync-dir-btn active" id="dlFromTorrent" onclick="setDownloadSource('torrent')">🔗 Torrent</button>
+            <button class="sync-dir-btn"        id="dlFromUpload"  onclick="setDownloadSource('upload')">📤 Depuis cet appareil</button>
+          </div>
+          <div id="dlUpload" style="display:none">
+            <label class="up-drop" id="upDrop">
+              <input type="file" id="upInput" multiple accept="video/*,.mkv,.avi,.ts,.m2ts,.wmv,.flv" onchange="pickUploadFiles(this.files)">
+              <span id="upChosen">Choisir un fichier, ou le déposer ici</span>
+            </label>
+            <div class="set-hint">Un fichier pour un film, un ou plusieurs épisodes pour une série. Garde la page ouverte pendant l'envoi ; après une coupure, il reprend où il en était.</div>
+          </div>
+          <div id="dlTorrent">
           <form class="ts-bar" onsubmit="startTorrentSearch(event)">
             <input type="search" id="tsWords" class="set-input" autocomplete="off" spellcheck="false" placeholder="Rechercher un torrent…" aria-label="Rechercher un torrent">
             <button class="btn-cast-launch" id="tsButton" type="submit">🔍 Rechercher</button>
@@ -246,6 +259,7 @@
             <span class="set-label">Lien torrent</span>
             <input type="text" id="dlLink" class="set-input" autocomplete="off" spellcheck="false" placeholder="magnet:?xt=…  ou  https://…/fichier.torrent" oninput="_dlEngine = ''">
           </label>
+          </div>
           <label class="set-field">
             <span class="set-label" id="dlNameLabel">Nom du film — avec l’année pour trouver la bonne affiche</span>
             <input type="text" id="dlName" class="set-input" autocomplete="off" spellcheck="false" placeholder="Mon film (2010)" oninput="updateDownloadPreview()">
@@ -261,7 +275,7 @@
                 <input type="number" id="dlEpisode" class="set-input" min="0" max="999" placeholder="auto">
               </label>
             </div>
-            <div class="set-hint">À laisser vide en général : les numéros sont lus dans les fichiers du torrent, y compris pour une saison entière.</div>
+            <div class="set-hint">À laisser vide en général : les numéros sont lus dans le nom des fichiers, y compris pour une saison entière.</div>
           </div>
           <label class="set-field">
             <span class="set-label">Version à garder</span>
@@ -300,7 +314,8 @@
         </div>
 
         <div class="set-group">
-          <div class="set-group-title">Téléchargements</div>
+          <div class="set-group-title">Ajouts en cours et terminés</div>
+          <input type="file" id="upResume" multiple style="display:none" onchange="onResumeFiles(this.files)">
           <div id="dlList"></div>
         </div>
       </div>
@@ -308,8 +323,53 @@
       <div class="subs-footer">
         <button class="btn-cast-cancel" onclick="closeDownloadsModal()">Fermer</button>
         <button class="btn-cast-launch" id="dlSubmit" onclick="submitDownload()">
-          <span>⬇ Télécharger</span>
+          <span id="dlSubmitLabel">⬇ Télécharger</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL GÉRER (fichiers et sous-titres d'un film, d'un épisode, d'une saison) -->
+  <div id="manage-modal">
+    <div class="subs-container">
+      <div class="subs-header">
+        <div>
+          <div class="subs-title">🗂 Gérer</div>
+          <div class="subs-sub" id="mgTitle"></div>
+        </div>
+        <button class="icon-btn" onclick="closeManage()">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div class="subs-body">
+        <div class="set-group">
+          <div class="set-group-title">Fichiers</div>
+          <div id="mgFiles"></div>
+        </div>
+        <div class="set-group">
+          <div class="set-group-title">Ajouter des sous-titres</div>
+          <div class="ts-bar">
+            <select id="mgLang" class="set-input" aria-label="Langue">
+              <option value="auto">Langue d'après le nom (sinon français)</option>
+              <option value="fr">Français</option>
+              <option value="en">Anglais</option>
+              <option value="es">Espagnol</option>
+              <option value="de">Allemand</option>
+              <option value="it">Italien</option>
+              <option value="ja">Japonais</option>
+              <option value="">Autre</option>
+            </select>
+            <button class="btn-cast-launch" onclick="document.getElementById('mgSubInput').click()">📤 Choisir</button>
+            <input type="file" id="mgSubInput" multiple accept=".srt,.vtt" style="display:none" onchange="addSubtitles(this.files)">
+          </div>
+          <div class="set-hint" id="mgSubsHint"></div>
+          <div class="set-status" id="mgStatus"></div>
+        </div>
+      </div>
+      <div class="subs-footer">
+        <button class="btn-cast-cancel" onclick="closeManage()">Fermer</button>
       </div>
     </div>
   </div>
@@ -500,16 +560,18 @@
 
   <!-- Scripts par fonctionnalité, chargés dans l'ordre des dépendances
        (utils.js d'abord, main.js en dernier). ?v=N = cache-busting. -->
-  <script src="/static/js/utils.js?v=17"></script>
-  <script src="/static/js/catalogue.js?v=17"></script>
-  <script src="/static/js/cast.js?v=17"></script>
-  <script src="/static/js/options.js?v=17"></script>
-  <script src="/static/js/player.js?v=17"></script>
-  <script src="/static/js/details.js?v=17"></script>
-  <script src="/static/js/subtitles.js?v=17"></script>
-  <script src="/static/js/settings.js?v=17"></script>
-  <script src="/static/js/downloads.js?v=17"></script>
-  <script src="/static/js/torrent-search.js?v=17"></script>
-  <script src="/static/js/main.js?v=17"></script>
+  <script src="/static/js/utils.js?v=18"></script>
+  <script src="/static/js/catalogue.js?v=18"></script>
+  <script src="/static/js/cast.js?v=18"></script>
+  <script src="/static/js/options.js?v=18"></script>
+  <script src="/static/js/player.js?v=18"></script>
+  <script src="/static/js/details.js?v=18"></script>
+  <script src="/static/js/subtitles.js?v=18"></script>
+  <script src="/static/js/settings.js?v=18"></script>
+  <script src="/static/js/downloads.js?v=18"></script>
+  <script src="/static/js/torrent-search.js?v=18"></script>
+  <script src="/static/js/upload.js?v=18"></script>
+  <script src="/static/js/manage.js?v=18"></script>
+  <script src="/static/js/main.js?v=18"></script>
 </body>
 </html>

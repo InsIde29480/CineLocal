@@ -1,10 +1,10 @@
 """
-Téléchargements lancés depuis l'interface : torrent → conversion → rangement.
+Ajouts lancés depuis l'interface : torrent ou fichier envoyé → conversion → rangement.
 
-Un téléchargement (« job ») passe par ces états :
+Un ajout (« job ») passe par ces états :
 
     metadata → downloading → processing → converting → done
-                                      (ou error, avec « Réessayer »)
+           uploading       ↗              (ou error, avec « Réessayer »)
 
 Deux threads de fond :
   - la boucle torrent (`_torrent_loop`), seule à toucher à libtorrent ;
@@ -50,6 +50,8 @@ _trash = []                     # dossiers de travail à supprimer (persisté)
 _procs = {}                     # id -> processus ffmpeg en cours
 _todo  = queue.Queue()          # ids à convertir / ranger
 _wake  = threading.Event()
+_upload_lock = threading.Lock()  # un seul morceau écrit à la fois
+_last_chunk  = {}               # id -> heure du dernier morceau reçu
 _engine_problem = None          # moteur démarré mais incapable d'utiliser l'interface
 
 
@@ -137,9 +139,28 @@ def list_jobs() -> dict:
                    "placed": sum(len(f.get("made", ())) for f in j["files"]),
                    "files_total": len(j["files"]),
                    "files_done": sum(f["done"] for f in j["files"])}
-                | _live.get(j["id"], {})
+                | _live.get(j["id"], {}) | _upload_state(j)
                 for j in sorted(_jobs.values(), key=lambda j: j["added_at"], reverse=True)]
     return {"problem": network_problem() or _engine_problem, "jobs": jobs}
+
+
+def _received(job: dict, f: dict) -> int:
+    """Octets déjà reçus d'un fichier envoyé : la taille du fichier sur le disque."""
+    try:
+        return (_work_dir(job) / "data" / f["path"]).stat().st_size
+    except OSError:
+        return 0
+
+
+def _upload_state(job: dict) -> dict:
+    if job["status"] != "uploading":
+        return {}
+    files = [{"index": f["index"], "name": f["name"], "size": f["size"],
+              "received": _received(job, f)} for f in job["files"]]
+    total = sum(f["size"] for f in files)
+    return {"files": files, "size": total,
+            "progress": sum(f["received"] for f in files) / total,
+            "active": time.monotonic() - _last_chunk.get(job["id"], -1e9) < 30}
 
 
 def destinations() -> list:
@@ -193,16 +214,13 @@ def _missing(outputs: list, base: str) -> list:
     return [o for o in outputs if not _existing(Path(o["folder"]), _stem(base, o["version"]))]
 
 
-def add(kind: str, name: str, link: str, engine: str, mode: str, root: str, folder: str,
-        root_4k: str, folder_4k: str, season: int | None, episode: int | None) -> str:
+def _new_job(kind: str, name: str, mode: str, root: str, folder: str, root_4k: str,
+             folder_4k: str, season: int | None, episode: int | None) -> dict:
     """
+    Vérifie le formulaire et prépare un job, sans l'enregistrer.
     `mode` : une version de `convert.VERSIONS`, ou « both » pour garder la 4K
     (dans root_4k/folder_4k) ET une version 1080p (dans root/folder).
-    `engine` : greffon de recherche d'où vient le lien, sinon vide.
     """
-    problem = network_problem()
-    if problem:
-        raise DownloadError(problem)
     if kind not in ("movie", "series"):
         raise DownloadError("Choisis film ou série")
     if mode != "both" and mode not in convert.VERSIONS:
@@ -218,33 +236,114 @@ def add(kind: str, name: str, link: str, engine: str, mode: str, root: str, fold
                if mode == "both" else [_destination(mode, root, folder)])
     if kind == "movie" and not _missing(outputs, name):
         raise DownloadError(f"« {name} » existe déjà dans ce dossier")
-
-    try:
-        content = search.fetch(engine, link) if engine else None
-        magnet, content, digest = torrent.resolve_link(content or link, SETTINGS["torrent_interface"])
-    except (TorrentError, search.SearchError) as e:
-        raise DownloadError(str(e))
-
-    job = {
-        "id": uuid.uuid4().hex[:12], "kind": kind, "name": name, "magnet": magnet,
-        "hash": digest, "root": outputs[0]["root"], "outputs": outputs,
+    return {
+        "id": uuid.uuid4().hex[:12], "kind": kind, "name": name, "source": "torrent",
+        "magnet": None, "hash": None, "root": outputs[0]["root"], "outputs": outputs,
         "season": season, "episode": episode, "files": [], "downloaded": False,
         "status": "metadata", "error": None, "note": None, "added_at": time.time(),
     }
+
+
+def add(link: str, engine: str, **form) -> str:
+    """Ajoute un torrent. `engine` : greffon de recherche d'où vient le lien, sinon vide."""
+    problem = network_problem()
+    if problem:
+        raise DownloadError(problem)
+    job = _new_job(**form)
+    try:
+        content = search.fetch(engine, link) if engine else None
+        job["magnet"], content, job["hash"] = torrent.resolve_link(content or link, SETTINGS["torrent_interface"])
+    except (TorrentError, search.SearchError) as e:
+        raise DownloadError(str(e))
+    _register(job, content)
+    _wake.set()
+    return job["id"]
+
+
+def add_upload(files: list, **form) -> dict:
+    """
+    Prépare l'envoi de vidéos par le navigateur. `files` : [(nom, taille)].
+    Renvoie l'id et les fichiers attendus : certains peuvent être ignorés
+    (épisode déjà présent…).
+    """
+    job = _new_job(**form)
+    if not files:
+        raise DownloadError("Choisis un fichier vidéo")
+    if job["kind"] == "movie" and len(files) > 1:
+        raise DownloadError("Un seul fichier à la fois pour un film")
+    for name, size in files:
+        if Path(name).suffix.lower() not in config.VIDEO_INPUT_EXTS:
+            raise DownloadError(f"Ce n'est pas une vidéo reconnue : {name}")
+        if size <= 0:
+            raise DownloadError(f"Fichier vide : {name}")
+    planned, note = _plan(job, [(i, name, size) for i, (name, size) in enumerate(files)])
+    for f in planned:
+        # Le nom d'origine n'est jamais utilisé comme chemin sur le serveur.
+        f["name"], f["path"] = f["path"], f"{f['index']}{Path(f['path']).suffix.lower()}"
+    job.update(source="upload", status="uploading", files=planned, note=note)
+    _register(job, None)
+    return {"id": job["id"], "files": [{"index": f["index"], "size": f["size"], "received": 0}
+                                       for f in planned]}
+
+
+def receive(job_id: str, index: int, offset: int, data: bytes) -> int:
+    """
+    Ajoute un morceau à un fichier envoyé et renvoie le nombre d'octets reçus.
+    Un morceau qui ne suit pas le précédent est ignoré : le navigateur repart de
+    la position renvoyée, ce qui suffit pour reprendre après une coupure.
+    """
+    with _upload_lock:
+        with _lock:
+            job = _jobs.get(job_id)
+            f = next((f for f in job["files"] if f["index"] == index), None) if job else None
+            if f is None or job.get("source") != "upload":
+                raise DownloadError("Cet envoi a été annulé")
+            if job["status"] != "uploading":
+                return f["size"]                    # déjà complet
+        have = _received(job, f)
+        if offset != have:
+            return have
+        if offset + len(data) > f["size"]:
+            raise DownloadError("Ce n'est pas le même fichier qu'au départ")
+        path = _work_dir(job) / "data" / f["path"]
+        try:
+            with open(path, "ab") as out:
+                out.write(data)
+        except FileNotFoundError:
+            raise DownloadError("Disque de destination absent ou envoi annulé")
+        except OSError as e:
+            try:
+                os.truncate(path, have)             # pas de morceau incomplet
+            except OSError:
+                pass
+            raise DownloadError("Le disque est plein" if e.errno == errno.ENOSPC
+                                else f"Écriture impossible : {e}")
+        _last_chunk[job_id] = time.monotonic()
+        if all(_received(job, g) == g["size"] for g in job["files"]):
+            _last_chunk.pop(job_id, None)
+            if _update(job_id, status="processing", downloaded=True):
+                _todo.put(job_id)
+        return have + len(data)
+
+
+def _register(job: dict, content: bytes | None):
+    """Enregistre un job et crée son dossier de travail. `content` : fichier .torrent."""
+    kind, name, outputs = job["kind"], job["name"], job["outputs"]
     with _lock:
         for other in _jobs.values():
             if other["status"] == "done":
                 continue
-            if other["hash"] == digest:
+            if job["hash"] and other["hash"] == job["hash"]:
                 raise DownloadError(f"Ce torrent est déjà dans la liste (« {other['name']} »)")
             if kind == other["kind"] == "movie" and other["name"] == name and any(
                     (o["folder"], o["version"]) == (p["folder"], p["version"])
                     for o in outputs for p in other["outputs"]):
-                raise DownloadError(f"« {name} » est déjà en cours de téléchargement")
+                raise DownloadError(f"« {name} » est déjà en cours d'ajout")
         try:
             for o in outputs:                       # sert aussi de témoin, voir _check_disk
                 (Path(o["root"]) / config.DOWNLOADS_DIRNAME).mkdir(exist_ok=True)
             _work_dir(job).mkdir()
+            (_work_dir(job) / "data").mkdir()
             if content:
                 (_work_dir(job) / "source.torrent").write_bytes(content)
         except OSError as e:
@@ -255,9 +354,7 @@ def add(kind: str, name: str, link: str, engine: str, mode: str, root: str, fold
         for old in finished[_KEEP_FINISHED:]:
             del _jobs[old["id"]]
         _save()
-    log.info("Téléchargement ajouté : %s → %s", name, " + ".join(o["folder"] for o in outputs))
-    _wake.set()
-    return job["id"]
+    log.info("Ajout (%s) : %s → %s", job["source"], name, " + ".join(o["folder"] for o in outputs))
 
 
 def remove(job_id: str) -> bool:
@@ -285,6 +382,8 @@ def retry(job_id: str) -> bool:
         if job["downloaded"]:
             _update(job_id, status="processing", error=None)
             _todo.put(job_id)
+        elif job.get("source") == "upload":
+            _update(job_id, status="uploading", error=None)
         else:
             _update(job_id, status="downloading" if job["files"] else "metadata", error=None)
     _wake.set()
@@ -294,18 +393,21 @@ def retry(job_id: str) -> bool:
 # ─── Choix des fichiers du torrent ───────────────────────────────────────────
 
 def _still_to_write(job: dict) -> int:
-    """Octets que les AUTRES téléchargements vont encore écrire sur le même disque."""
+    """Octets que les AUTRES ajouts vont encore écrire sur le même disque."""
     disk = os.stat(job["root"]).st_dev
     total = 0
     with _lock:
         for other in _jobs.values():
-            if other["id"] == job["id"] or other["status"] != "downloading":
+            if other["id"] == job["id"] or other["status"] not in ("downloading", "uploading"):
                 continue
             try:
                 if os.stat(other["root"]).st_dev != disk:
                     continue
             except OSError:
                 continue                            # disque absent
+            if other["status"] == "uploading":
+                total += sum(f["size"] - _received(other, f) for f in other["files"])
+                continue
             size = sum(f["size"] for f in other["files"] if not f["done"])
             total += round(size * (1 - _live.get(other["id"], {}).get("progress", 0)))
     return total
@@ -347,14 +449,14 @@ def _plan(job: dict, files: list) -> tuple[list, str | None]:
             else:
                 chosen[stem] = f
         if present:
-            notes.append(f"{present} épisode(s) déjà présent(s), non téléchargé(s)")
+            notes.append(f"{present} épisode(s) déjà présent(s), ignoré(s)")
         if doubles:
             notes.append(f"{doubles} doublon(s) d'épisode ignoré(s)")
         if unknown:
             notes.append(f"numéro d'épisode non reconnu : {', '.join(unknown[:5])}")
         if not chosen:
             hint = " Recommence en indiquant la saison et l'épisode." if unknown and not present else ""
-            raise DownloadError(f"Rien à télécharger ({' ; '.join(notes)}).{hint}")
+            raise DownloadError(f"Rien à ajouter ({' ; '.join(notes)}).{hint}")
 
     planned = [{"index": i, "path": path, "size": size, "stem": stem, "done": False, "made": []}
                for stem, (i, path, size) in sorted(chosen.items())]
@@ -362,7 +464,7 @@ def _plan(job: dict, files: list) -> tuple[list, str | None]:
     free = max(0, shutil.disk_usage(job["root"]).free - _still_to_write(job))
     if need > free:
         raise DownloadError(f"Place insuffisante : {need / 1e9:.1f} Go nécessaires, "
-                            f"{free / 1e9:.1f} Go disponibles (téléchargements en cours déduits)")
+                            f"{free / 1e9:.1f} Go disponibles (ajouts en cours déduits)")
     return planned, " ; ".join(notes) or None
 
 
@@ -599,7 +701,7 @@ def _process(job_id: str):
             # Pas de fausse 4K : la 1080p suffit, ou le fichier est gardé sans marqueur.
             outputs = ([o for o in outputs if o["version"] != "4k"]
                        or [{**o, "version": "none"} for o in outputs])
-            note = "le fichier téléchargé n'est pas en 4K : pas de version 4K"
+            note = "le fichier n'est pas en 4K : pas de version 4K"
             if note not in (job["note"] or ""):
                 _update(job_id, note=" ; ".join(filter(None, [job["note"], note])))
         todo = [o for o in _missing(outputs, f["stem"]) if o["version"] not in made]

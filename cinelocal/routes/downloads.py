@@ -1,8 +1,11 @@
-"""API des téléchargements : ajout, suivi, annulation, nouvel essai."""
+"""API des ajouts : torrent ou fichier envoyé, suivi, annulation, nouvel essai."""
+
+from pathlib import Path
 
 from flask import Blueprint, jsonify, request
 
-from .. import downloads
+from .. import config, downloads
+from ..parsing import detect_quality, guess_name
 
 bp = Blueprint("downloads", __name__)
 
@@ -11,7 +14,7 @@ bp = Blueprint("downloads", __name__)
 def require_json():
     """
     Les réponses portent « Access-Control-Allow-Origin: * » (nécessaire au
-    Chromecast). Exiger du JSON force le navigateur à demander l'autorisation
+    Chromecast). Exiger du JSON (ou une méthode PUT/DELETE) force le navigateur à demander l'autorisation
     avant une requête venue d'un AUTRE site, et le serveur ne l'accorde pas :
     une page web quelconque ne peut donc pas ajouter de téléchargement.
     """
@@ -41,15 +44,40 @@ def api_add():
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return jsonify({"error": "Requête invalide"}), 400
-    text = {k: str(body.get(k) or "").strip()
-            for k in ("kind", "name", "link", "engine", "mode",
-                      "root", "folder", "root_4k", "folder_4k")}
+    form = {k: str(body.get(k) or "").strip()
+            for k in ("kind", "name", "mode", "root", "folder", "root_4k", "folder_4k")}
+    form |= {"season": _number(body.get("season"), 99), "episode": _number(body.get("episode"), 999)}
     try:
-        job_id = downloads.add(**text, season=_number(body.get("season"), 99),
-                               episode=_number(body.get("episode"), 999))
+        if "files" in body:
+            files = [(str(f["name"]), int(f["size"])) for f in body["files"][:500]]
+            return jsonify(downloads.add_upload(files, **form)), 201
+        job_id = downloads.add(link=str(body.get("link") or "").strip(),
+                               engine=str(body.get("engine") or ""), **form)
     except downloads.DownloadError as e:
         return jsonify({"error": str(e)}), 400
+    except (TypeError, KeyError, ValueError):
+        return jsonify({"error": "Requête invalide"}), 400
     return jsonify({"id": job_id}), 201
+
+
+@bp.route("/api/downloads/guess")
+def api_guess():
+    """Nom et hauteur d'image proposés pour un fichier choisi sur l'appareil."""
+    name = request.args.get("name", "")
+    return jsonify({"name": guess_name(Path(name).stem, request.args.get("kind") == "series"),
+                    "height": detect_quality(name)[1]})
+
+
+@bp.route("/api/downloads/<job_id>/files/<int:index>", methods=["PUT"])
+def api_receive(job_id, index):
+    """Reçoit un morceau de vidéo (corps brut) à la position ?offset=."""
+    offset = request.args.get("offset", type=int)
+    if offset is None or not 0 < (request.content_length or 0) <= config.UPLOAD_CHUNK_MAX:
+        return jsonify({"error": "Requête invalide"}), 400
+    try:
+        return jsonify({"received": downloads.receive(job_id, index, offset, request.get_data())})
+    except downloads.DownloadError as e:
+        return jsonify({"error": str(e)}), 409
 
 
 @bp.route("/api/downloads/<job_id>/retry", methods=["POST"])

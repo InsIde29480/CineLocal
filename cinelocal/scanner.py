@@ -14,7 +14,8 @@ import threading
 import time
 
 from . import library
-from .media.subtitles import cached_subs_state, extract_tracks, group_sub_langs
+from .media.subtitles import (auto_download_refused, cached_subs_state, extract_tracks,
+                              group_sub_langs)
 from .providers.opensubtitles import download_subtitle_for
 from .settings import SETTINGS
 
@@ -56,9 +57,10 @@ def _needs_download(movie: dict) -> bool:
     """
     Vrai si AUCUNE version du film n'a de sous-titre français (rien, ou seulement
     de l'anglais / un externe). Comme les versions partagent leurs sous-titres,
-    un seul téléchargement couvre HD et 4K.
+    un seul téléchargement couvre HD et 4K. Un film dont un sous-titre a été
+    supprimé à la main n'est plus complété automatiquement.
     """
-    return "fr" not in group_sub_langs(movie)
+    return "fr" not in group_sub_langs(movie) and not auto_download_refused(movie)
 
 
 def _run_subtitle_scan(mode: str = "new"):

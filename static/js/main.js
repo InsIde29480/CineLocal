@@ -28,7 +28,20 @@ document.getElementById('subsync-modal').addEventListener('click', function (e) 
 document.getElementById('downloads-modal').addEventListener('click', function (e) {
   if (e.target === document.getElementById('downloads-modal')) closeDownloadsModal();
 });
+document.getElementById('manage-modal').addEventListener('click', function (e) {
+  if (e.target === document.getElementById('manage-modal')) closeManage();
+});
+
+// Fichier vidéo déposé sur la zone d'envoi
+['dragover', 'drop'].forEach(function (type) {
+  document.getElementById('upDrop').addEventListener(type, function (e) {
+    e.preventDefault();
+    if (type === 'drop') pickUploadFiles(e.dataTransfer.files);
+  });
+});
+
 document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape' && document.getElementById('manage-modal').classList.contains('open')) { closeManage(); return; }
   if (e.key === 'Escape') { closePlayer(); closeSeriesModal(); closeCastOptions(); closeMovieModal(); closeSubsModal(); closeSettingsModal(); closeSubSyncModal(); closeDownloadsModal(); }
 });
 

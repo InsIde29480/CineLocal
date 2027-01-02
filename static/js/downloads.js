@@ -1,12 +1,14 @@
 // ═══════════════════════════════════════════════════════════════════
-// DOWNLOADS — modale « Ajouter » : formulaire (type, nom, lien torrent,
-// disque, emplacement) et suivi des téléchargements.
+// DOWNLOADS — modale « Ajouter » : formulaire (type, nom, torrent ou
+// fichier de l'appareil, disque, emplacement) et suivi des ajouts.
 // Dépend de : utils.js (escHtml, fmtSize, fmtDuration) ; catalogue.js
-// (loadMovies) ; torrent-search.js (la recherche, au-dessus du formulaire).
+// (loadMovies) ; torrent-search.js (la recherche, au-dessus du formulaire) ;
+// upload.js (envoi de fichiers).
 // ═══════════════════════════════════════════════════════════════════
 
 var _dlTimer = null;
 var _dlKind = 'movie';
+var _dlSource = 'torrent';    // ou 'upload' : fichier envoyé depuis l'appareil
 var _dlSubmitting = false;
 var _dlDestinations = [];
 var _dlPlaced = null;        // fichiers déjà rangés (pour rafraîchir le catalogue)
@@ -32,6 +34,17 @@ function closeDownloadsModal() {
 }
 
 // ─── FORMULAIRE ────────────────────────────────────────────────────
+function setDownloadSource(source) {
+  _dlSource = source;
+  var upload = source === 'upload';
+  document.getElementById('dlFromTorrent').classList.toggle('active', !upload);
+  document.getElementById('dlFromUpload').classList.toggle('active', upload);
+  document.getElementById('dlTorrent').style.display = upload ? 'none' : '';
+  document.getElementById('dlUpload').style.display = upload ? '' : 'none';
+  document.getElementById('dlSubmitLabel').textContent = upload ? '📤 Envoyer' : '⬇ Télécharger';
+  fetchDownloads();
+}
+
 function setDownloadKind(kind) {
   _dlKind = kind;
   document.getElementById('dlKindMovie').classList.toggle('active', kind === 'movie');
@@ -99,13 +112,15 @@ function _dlSetStatus(cls, text) {
 function submitDownload() {
   var btn = document.getElementById('dlSubmit');
   var value = function (id) { return document.getElementById(id).value.trim(); };
+  var upload = _dlSource === 'upload';
   btn.disabled = _dlSubmitting = true;
-  _dlSetStatus('', 'Vérification du lien…');
+  _dlSetStatus('', upload ? 'Préparation…' : 'Vérification du lien…');
   fetch('/api/downloads', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       kind: _dlKind, name: value('dlName'), link: value('dlLink'), engine: _dlEngine,
+      files: upload ? _upFiles.map(function (f) { return { name: f.name, size: f.size }; }) : undefined,
       root: document.getElementById('dlRoot').value, folder: value('dlFolder'),
       root_4k: document.getElementById('dlRoot4k').value, folder_4k: value('dlFolder4k'),
       mode: value('dlMode'),
@@ -121,7 +136,8 @@ function submitDownload() {
         localStorage.setItem('cinelocal-dl-root' + version, document.getElementById('dlRoot' + version).value);
       });
       _dlEngine = '';
-      _dlSetStatus('ok', '✓ Téléchargement ajouté.');
+      if (upload) startUpload(res);
+      _dlSetStatus('ok', upload ? '✓ Envoi commencé : garde cette page ouverte.' : '✓ Téléchargement ajouté.');
       ['dlName', 'dlLink', 'dlEpisode'].forEach(function (id) { document.getElementById(id).value = ''; });
       updateDownloadPreview();
       fetchDownloads();
@@ -142,9 +158,10 @@ function fetchDownloads() {
 
 function renderDownloads(data) {
   var problem = document.getElementById('dlProblem');
+  var blocked = data.problem && _dlSource === 'torrent';      // un envoi n'utilise pas le VPN
   problem.textContent = data.problem ? '⚠ ' + data.problem : '';
-  problem.style.display = data.problem ? 'block' : 'none';
-  document.getElementById('dlSubmit').disabled = _dlSubmitting || !!data.problem;
+  problem.style.display = blocked ? 'block' : 'none';
+  document.getElementById('dlSubmit').disabled = _dlSubmitting || !!blocked;
 
   // Un fichier vient d'être rangé : le catalogue a changé.
   var placed = JSON.stringify(data.jobs.map(function (j) { return [j.id, j.status === 'done', j.placed]; })
@@ -156,12 +173,13 @@ function renderDownloads(data) {
 
   document.getElementById('dlList').innerHTML = data.jobs.length
     ? data.jobs.map(function (j) { return _dlRow(j, !!data.problem); }).join('')
-    : '<div class="subs-empty-msg">Aucun téléchargement.</div>';
+    : '<div class="subs-empty-msg">Aucun ajout.</div>';
 }
 
 function _dlDetail(j, blocked) {
   if (j.status === 'done')  return '✓ Dans la bibliothèque — ' + j.folders.join(' + ');
   if (j.status === 'error') return j.error;
+  if (j.status === 'uploading') return uploadDetail(j);
   if (j.status === 'processing') return 'En attente de conversion…';
   var pct = Math.floor((j.progress || 0) * 100) + '%';
   var eta = j.eta ? ' · reste ' + (j.eta < 60 ? '< 1min' : fmtDuration(j.eta)) : '';
@@ -179,10 +197,12 @@ function _dlDetail(j, blocked) {
 function _dlRow(j, blocked) {
   var active = j.status !== 'done' && j.status !== 'error';
   var count = j.files_total > 1 ? ' <span class="dl-count">' + j.files_done + '/' + j.files_total + ' épisodes</span>' : '';
+  var paused = j.status === 'uploading' && !j.active && !(_ups[j.id] && _ups[j.id].running);
   return '<div class="dl-row ' + j.status + '">'
     + '<div class="dl-head">'
     +   '<span class="dl-name">' + (j.kind === 'series' ? '📺 ' : '🎬 ') + escHtml(j.name) + count + '</span>'
     +   (j.status === 'error' ? '<button class="dl-btn" title="Réessayer" onclick="retryDownload(\'' + j.id + '\')">↻</button>' : '')
+    +   (paused ? '<button class="dl-btn" title="Reprendre l’envoi" onclick="resumeUpload(\'' + j.id + '\')">▶</button>' : '')
     +   '<button class="dl-btn" title="' + (j.status === 'done' ? 'Retirer de la liste' : 'Annuler et supprimer') + '"'
     +   ' onclick="removeDownload(\'' + j.id + '\')">✕</button>'
     + '</div>'
@@ -199,6 +219,6 @@ function retryDownload(id) {
 }
 
 function removeDownload(id) {
-  if (_dlStatuses[id] !== 'done' && !confirm('Annuler ce téléchargement et supprimer les données déjà reçues ?')) return;
+  if (_dlStatuses[id] !== 'done' && !confirm('Annuler cet ajout et supprimer les données déjà reçues ?')) return;
   fetch('/api/downloads/' + id, { method: 'DELETE' }).then(fetchDownloads);
 }
